@@ -10,6 +10,7 @@ from pathlib import Path
 import decky
 
 from deckyscaler.application.plugin_updates import PluginUpdates, Report
+from deckyscaler.application.preferences import PluginPreferences
 from deckyscaler.application.library import Library
 from deckyscaler.application.patcher import Patcher
 from deckyscaler.application.proton_builds import ProtonBuilds, builds_json
@@ -260,6 +261,17 @@ class Plugin:
 
     async def proton_games(self, tool: str) -> dict:
         return await asyncio.to_thread(self._proton().games, tool)
+
+    # ── The plugin's own preferences ──────────────────────────────────────────
+
+    def _preferences(self) -> PluginPreferences:
+        return PluginPreferences(Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "preferences.json")
+
+    async def plugin_preferences(self) -> dict:
+        return await asyncio.to_thread(self._preferences().current)
+
+    async def set_game_page_button(self, on: bool) -> dict:
+        return await asyncio.to_thread(self._preferences().set_game_page_button, on)
 
     # ── Plugin updates ────────────────────────────────────────────────────────
 
