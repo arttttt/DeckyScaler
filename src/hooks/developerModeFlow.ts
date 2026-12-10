@@ -5,6 +5,7 @@ import {
   developerModeChange,
   developerModeNoAnswer,
 } from "../presentation/updates";
+import { pendingSave } from "./pendingSave";
 
 export type DeveloperModeSaveEffects = {
   /** Asks the backend to save Developer mode; undefined when it didn't answer. */
@@ -37,15 +38,10 @@ export type DeveloperModeEffects = {
 };
 
 /** The Developer mode toggle's steps. A turn-on waits for the confirmation; a confirmed turn-on and a turn-off are
- *  saved, and the change is let go only after the backend answered, so the toggle never falls back to the old value
- *  while the save is in flight. */
+ *  saved through pendingSave. */
 export const developerModeFlow = ({ setChange, save, notify }: DeveloperModeEffects) => {
-  const saveChange = async (saving: DeveloperModeChange): Promise<void> => {
-    setChange(saving);
-    const failure = await save(saving.on);
-    setChange(null);
-    if (failure) notify(failure);
-  };
+  const saveChange = (saving: DeveloperModeChange): Promise<void> =>
+    pendingSave(saving, { hold: setChange, save: () => save(saving.on), notify });
 
   return {
     onToggle: (on: boolean): Promise<void> => {
