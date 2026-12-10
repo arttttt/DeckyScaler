@@ -369,6 +369,16 @@ export type DeveloperModeAnswer = { status: "success"; developer_mode: boolean }
 
 export const setDeveloperMode = callable<[on: boolean], DeveloperModeAnswer>("set_developer_mode");
 
+/** The plugin's own preferences: how it shows itself in Steam. */
+export type PluginPreferences = { game_page_button: boolean };
+
+/** What turning the button on Steam's game pages on or off answers: whether it now shows. */
+export type GamePageButtonAnswer = { status: "success"; game_page_button: boolean } | { status: "error"; message: string };
+
+export const pluginPreferences = callable<[], PluginPreferences>("plugin_preferences");
+
+export const setGamePageButton = callable<[on: boolean], GamePageButtonAnswer>("set_game_page_button");
+
 export const latestStable = callable<[], LatestStable>("latest_stable");
 
 /** Asked at install time, in case a newer release came out since the check. */

@@ -11,6 +11,7 @@ import { LibrariesSection } from "./LibrariesSection";
 import { LibrarySection } from "./LibrarySection";
 import { OptiScalerWiki } from "./OptiScalerWiki";
 import { PatchPickers } from "./PatchPickers";
+import { PluginSettingsPage } from "./PluginSettingsPage";
 import { ProtonPage } from "./ProtonPage";
 import { UpdatesSection } from "./UpdatesSection";
 import { offered } from "../presentation/developerSection";
@@ -65,6 +66,7 @@ export function PluginPage() {
         { title: "Games", identifier: "games", content: <GamesPage /> },
         { title: "Proton", identifier: "proton", content: <ProtonPage /> },
         { title: "Advanced", identifier: "advanced", content: <AdvancedPage /> },
+        { title: "Settings", identifier: "settings", content: <PluginSettingsPage /> },
         { title: "Updates", identifier: "updates", content: <UpdatesSection /> },
         { title: "Developer", identifier: "developer", content: <DeveloperSection />, visible: offered(check.build) },
       ]}
