@@ -81,6 +81,40 @@ describe("the button on Steam's game pages", () => {
     expect(owner.current()).toBe(false);
   });
 
+  it("puts up no second button when a read again finds it still on, so the next turn-off takes it off", async () => {
+    const { page, owner, read, save } = world({ game_page_button: true }, undefined);
+    await owner.start();
+    read.mockResolvedValueOnce({ game_page_button: true });
+
+    expect(await owner.set(false)).toBe("The plugin backend did not answer.");
+    expect(page).toEqual({ patched: 1, up: true });
+
+    save.mockResolvedValueOnce({ status: "success", game_page_button: false });
+    expect(await owner.set(false)).toBeNull();
+    expect(page).toEqual({ patched: 1, up: false });
+  });
+
+  it("follows what the backend kept, not what was asked", async () => {
+    const { page, owner } = world({ game_page_button: true }, { status: "success", game_page_button: true });
+    await owner.start();
+
+    expect(await owner.set(false)).toBeNull();
+    expect(page).toEqual({ patched: 1, up: true });
+    expect(owner.current()).toBe(true);
+  });
+
+  it("stops telling a watcher that unsubscribed", async () => {
+    const { owner, save } = world({ game_page_button: true });
+    await owner.start();
+    const watcher = vi.fn();
+    const unsubscribe = owner.subscribe(watcher);
+    unsubscribe();
+    save.mockResolvedValueOnce({ status: "success", game_page_button: false });
+
+    await owner.set(false);
+    expect(watcher).not.toHaveBeenCalled();
+  });
+
   it("comes off as the plugin unloads, and nothing late puts it back", async () => {
     const { page, owner } = world({ game_page_button: true }, { status: "success", game_page_button: true });
     await owner.start();

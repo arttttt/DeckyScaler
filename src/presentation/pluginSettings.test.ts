@@ -14,7 +14,16 @@ describe("the plugin's own settings", () => {
         enabled: true,
       },
     });
-    expect(pluginSettingsView(false, null).gamePageButton).toMatchObject({ on: false, enabled: true });
+  });
+
+  it("keeps offering the switch to whoever turned the button off, so it can be turned back on", () => {
+    expect(pluginSettingsView(false, null).gamePageButton).toEqual({
+      visible: true,
+      label: "DeckyScaler button",
+      description: "On each game's page in Steam, it opens the game's page in DeckyScaler. Open game page in the Quick Access panel does the same.",
+      on: false,
+      enabled: true,
+    });
   });
 
   it("shows the change being saved, locked, until the backend has it", () => {
