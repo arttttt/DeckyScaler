@@ -29,13 +29,13 @@ Layer = dict[Key, str]
 INITIAL_GLOBAL: Layer = {
     # The HQ font's auto mode asserts on Proton when its font file is missing.
     ("Menu", "UseHQFont"): "false",
-    # OptiScaler 0.9's frame generation through Nukem's DLL, and its FSR 4 upgrade; newer versions
-    # don't take these values, so they skip them.
+    # OptiScaler 0.9's frame generation through Nukem's DLL; newer versions don't take these values, so
+    # they skip them.
     ("FrameGen", "FGInput"): "nukems",
     ("FrameGen", "FGOutput"): "nukems",
-    ("FSR", "Fsr4Update"): "true",
 }
-"""What global settings start as, before the user changes any."""
+"""What global settings start as, before the user changes any. Nothing about FSR 4: OptiScaler decides on its own
+which GPU gets it (Fsr4Update is left on auto)."""
 
 _INT = re.compile(r"-?\d+|0x[0-9A-Fa-f]+")
 _FLOAT = re.compile(r"-?\d+(?:\.\d+)?f?")
