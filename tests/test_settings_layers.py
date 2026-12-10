@@ -102,6 +102,10 @@ def test_a_layer_is_stored_by_section_and_key_and_anything_else_reads_as_empty()
     assert settings_layers.parse_layer({"FSR": "x"}) == {}
 
 
+def test_the_initial_global_settings_leave_fsr_4_to_optiscaler():
+    assert not [key for key in settings_layers.INITIAL_GLOBAL if key[0] == "FSR"]
+
+
 # ── integration: where the plugin keeps them ─────────────────────────────────
 
 
