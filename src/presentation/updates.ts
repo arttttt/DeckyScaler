@@ -1,5 +1,6 @@
 import type { LatestStable, PluginBuild } from "../api";
 import { DECKY_INSTALLER_UNREACHABLE, InstallState, canStartInstall, installMessage } from "./install";
+import { savedToggle } from "./toggle";
 import { BACKEND_DID_NOT_ANSWER } from "./words";
 
 /** The running build and the last check for a release, shared by the Quick Access panel and the page. */
@@ -63,6 +64,7 @@ export const updatesView = (state: UpdatesState): UpdatesView => {
   const known = build?.known === true;
   const offer = latest?.status === "success" && latest.offer !== "none" ? latest : null;
   const downloading = install.phase === "downloading";
+  const toggle = savedToggle(build?.known === true && build.developer_mode, change?.on ?? null);
   return {
     running: build === null ? "Loading…" : build.known ? `Running ${build.title}` : build.message,
     checkLabel: checking ? "Checking…" : "Check for updates",
@@ -75,11 +77,9 @@ export const updatesView = (state: UpdatesState): UpdatesView => {
     },
     developerMode: {
       visible: known,
-      // While a change is asked or saved the toggle shows it, and can't be tapped; after a cancel or a failed save it
-      // shows the saved value again. Steam's toggle keeps its own state and follows `checked` only when that changes,
-      // so without this a cancelled turn-on would leave it showing on with Developer mode off.
-      on: change?.on ?? (build?.known === true && build.developer_mode),
-      enabled: build?.known === true && !build.is_dev_build && change === null,
+      // A change being asked for counts as pending too: a cancelled turn-on then turns the toggle back off.
+      on: toggle.on,
+      enabled: build?.known === true && !build.is_dev_build && toggle.enabled,
       description:
         build?.known === true && build.is_dev_build
           ? "On in a development build. Switch to a release to turn it off."

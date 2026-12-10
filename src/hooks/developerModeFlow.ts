@@ -5,6 +5,8 @@ import {
   developerModeChange,
   developerModeNoAnswer,
 } from "../presentation/updates";
+import { keepAnswer } from "./keepAnswer";
+import { pendingSave } from "./pendingSave";
 
 export type DeveloperModeSaveEffects = {
   /** Asks the backend to save Developer mode; undefined when it didn't answer. */
@@ -15,18 +17,15 @@ export type DeveloperModeSaveEffects = {
   readBuild: () => Promise<PluginBuild | null>;
 };
 
-/** Saving Developer mode: the failure to show, or null once the backend has it. An answer is kept as it is, with no
- *  second read; only a save without an answer reads the build again, to learn whether it happened. */
-export const saveDeveloperMode = async (
-  on: boolean,
-  { save, keep, readBuild }: DeveloperModeSaveEffects,
-): Promise<string | null> => {
-  const answer = await save(on);
-  if (!answer) return developerModeNoAnswer(on, await readBuild());
-  if (answer.status === "error") return answer.message;
-  keep(answer.developer_mode);
-  return null;
-};
+/** Saving Developer mode through keepAnswer: the failure to show, or null once the backend has it. Without an answer
+ *  the build is read again, and the line says whether the mode is what was asked all the same. */
+export const saveDeveloperMode = (on: boolean, { save, keep, readBuild }: DeveloperModeSaveEffects): Promise<string | null> =>
+  keepAnswer({
+    save: () => save(on),
+    keep: (answer) => keep(answer.developer_mode),
+    readAgain: readBuild,
+    noAnswer: (build) => developerModeNoAnswer(on, build),
+  });
 
 export type DeveloperModeEffects = {
   /** Holds the change being asked for or saved; null when there is none. */
@@ -37,15 +36,10 @@ export type DeveloperModeEffects = {
 };
 
 /** The Developer mode toggle's steps. A turn-on waits for the confirmation; a confirmed turn-on and a turn-off are
- *  saved, and the change is let go only after the backend answered, so the toggle never falls back to the old value
- *  while the save is in flight. */
+ *  saved through pendingSave. */
 export const developerModeFlow = ({ setChange, save, notify }: DeveloperModeEffects) => {
-  const saveChange = async (saving: DeveloperModeChange): Promise<void> => {
-    setChange(saving);
-    const failure = await save(saving.on);
-    setChange(null);
-    if (failure) notify(failure);
-  };
+  const saveChange = (saving: DeveloperModeChange): Promise<void> =>
+    pendingSave(saving, { hold: setChange, save: () => save(saving.on), notify });
 
   return {
     onToggle: (on: boolean): Promise<void> => {
