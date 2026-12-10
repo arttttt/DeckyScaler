@@ -27,4 +27,13 @@ describe("saving a setting behind its toggle", () => {
     });
     expect(steps).toEqual(["hold false", "hold null", "notify Couldn't save: disk full"]);
   });
+
+  it("lets the value go when the save throws, so the toggle isn't left locked", async () => {
+    const held: (boolean | null)[] = [];
+    const notify = vi.fn();
+    const saving = pendingSave(true, { hold: (value) => held.push(value), save: async () => Promise.reject(new Error("gone")), notify });
+    await expect(saving).rejects.toThrow("gone");
+    expect(held).toEqual([true, null]);
+    expect(notify).not.toHaveBeenCalled();
+  });
 });
