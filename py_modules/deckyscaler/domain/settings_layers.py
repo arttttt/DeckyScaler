@@ -35,7 +35,7 @@ INITIAL_GLOBAL: Layer = {
     ("FrameGen", "FGOutput"): "nukems",
 }
 """What global settings start as, before the user changes any. Nothing about FSR 4: OptiScaler decides on its own
-which GPU gets it (Fsr4Update is left on auto)."""
+which GPU gets it (the plugin sets no Fsr4Update)."""
 
 _INT = re.compile(r"-?\d+|0x[0-9A-Fa-f]+")
 _FLOAT = re.compile(r"-?\d+(?:\.\d+)?f?")
