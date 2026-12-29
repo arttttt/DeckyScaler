@@ -1,0 +1,97 @@
+"""The launch routes that share a single patch in the directory beside their EXEs."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass, replace
+from pathlib import PurePosixPath
+
+from . import launch_target, marker
+from .patch_plan import PlanError
+
+
+def fingerprint(*values) -> str:
+    """A stable key across Decky calls, including a preview repeated under the patch lock."""
+    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+
+
+def candidate_id(game: launch_target.Candidate) -> str:
+    """Renaming a shortcut changes no target. Redirecting it invalidates a selection."""
+    return fingerprint(asdict(replace(game, name="")))
+
+
+@dataclass(frozen=True)
+class Route:
+    game: launch_target.Candidate
+    sha256: str
+
+    @property
+    def directory(self) -> PurePosixPath:
+        return PurePosixPath(self.game.exe).parent
+
+    def matches(self, other: launch_target.Candidate) -> bool:
+        """A re-created shortcut in the same profile can have a new Steam number."""
+        return replace(self.game, name=other.name, appid=other.appid) == other
+
+
+def launcher(routes: tuple[Route, ...]) -> dict:
+    return {"routes": [{**asdict(route.game), "sha256": route.sha256} for route in routes]}
+
+
+def read_routes(data: dict) -> tuple[Route, ...]:
+    """An incomplete list could hide another launch that would lose its files."""
+    routes = []
+    try:
+        for item in data["routes"]:
+            fields = dict(item)
+            digest = fields.pop("sha256")
+            game = launch_target.Candidate(**fields)
+            if not all(isinstance(value, str) for value in asdict(game).values()):
+                raise ValueError
+            root, exe = PurePosixPath(game.install), PurePosixPath(game.exe)
+            if (not game.game_id or not game.source or not game.instance or not launch_target.game_executable(root, exe)
+                    or not isinstance(digest, str) or len(digest) != 64):
+                raise ValueError
+            routes.append(Route(game, digest))
+    except (KeyError, TypeError, ValueError):
+        raise PlanError("This patch has an unreadable launch record.") from None
+    if not routes or len({route.directory for route in routes}) != 1:
+        raise PlanError("The launch record does not identify a single game folder.")
+    return tuple(routes)
+
+
+def owned_routes(details: dict) -> tuple[Route, ...]:
+    if details.get("appid") or marker.through_wrapper(details) or "launcher" not in details:
+        raise PlanError("This folder already has a Steam, wrapper or manual patch. Manage it where it was created.")
+    return read_routes(details["launcher"])
+
+
+def bind(routes: tuple[Route, ...], route: Route, details: dict, dll: str, version: str) -> tuple[Route, ...]:
+    """Sharing is explicit. Never switch the other launches to a different patch when binding."""
+    if (dll and dll != details.get("dll_name")) or (version and version != details.get("optiscaler_version")):
+        raise PlanError("All launches in this folder share one proxy, version and settings file. Choose the existing patch.")
+    if route.directory != routes[0].directory:
+        raise PlanError("Choose an EXE beside the existing patch.")
+    return tuple(old for old in routes if not old.matches(route.game)) + (route,)
+
+
+def unbind(routes: tuple[Route, ...], selected: str) -> tuple[Route, ...]:
+    remaining = tuple(route for route in routes if candidate_id(route.game) != selected)
+    if not remaining:
+        raise PlanError("This is the last launch. Unpatch the game to remove its files.")
+    if len(remaining) == len(routes):
+        raise PlanError("This launch has changed. Refresh the list.")
+    return remaining
+
+
+def source_state(route: Route, discovery: launch_target.Discovery) -> str:
+    """A missing client cannot attest to an uninstall. A different game at the same path is a conflict."""
+    game = route.game
+    here = [other for other in discovery.candidates
+            if other.instance == game.instance and other.source == game.source and other.install == game.install]
+    if any(other.game_id == game.game_id for other in here):
+        return "ready"
+    if here:
+        return "conflict"
+    return "unlisted" if game.instance in discovery.read_instances else "unavailable"
