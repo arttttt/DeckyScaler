@@ -27,14 +27,11 @@ def relocated(bound: tuple[Route, ...], directory: PurePosixPath) -> tuple[Route
     return tuple(updated)
 
 
-def cleanup(recorded: patch_record.PatchRecord, current: dict[str, str | None], incomplete: bool) -> tuple:
+def cleanup(undo: tuple) -> tuple:
     """Leave originals in their backup files. Never reinstall game files into an abandoned directory."""
     # Keep the normal undo's ownership checks, including protection for an interrupted backup.
     # Only its deletions and empty-directory removals belong in a cleanup.
-    return tuple(
-        step for step in patch_record.plan_unpatch(recorded, current, incomplete=incomplete)
-        if isinstance(step, (DeleteFile, patch_record.RemoveDirIfEmpty))
-    )
+    return tuple(step for step in undo if isinstance(step, (DeleteFile, patch_record.RemoveDirIfEmpty)))
 
 
 def availability(reason: str | None, forgettable: bool) -> tuple[str, str, list[str]]:

@@ -27,9 +27,8 @@ def test_cleanup_drops_only_recognised_files_without_restoring_backups_or_deleti
         (patch_record.Backup("dxgi.dll", "dxgi.dll.b"),), (), fingerprints={"OptiScaler.ini": "old"},
     )
     current = {"dxgi.dll": "link:/proxy", "dxgi.dll.b": "original", "OptiScaler.ini": "edited"}
-    assert recovery.cleanup(patch, current, False) == (DeleteFile("dxgi.dll"), DeleteFile(bundle.MARKER_FILENAME))
-    with pytest.raises(PlanError):
-        recovery.cleanup(patch, {**current, "dxgi.dll": "new-game"}, False)
+    undo = patch_record.plan_unpatch(patch, current)
+    assert recovery.cleanup(undo) == (DeleteFile("dxgi.dll"), DeleteFile(bundle.MARKER_FILENAME))
 
 
 def test_actions_follow_the_folder_even_if_the_launcher_went_away():
