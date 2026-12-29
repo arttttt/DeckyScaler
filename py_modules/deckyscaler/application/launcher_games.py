@@ -138,6 +138,8 @@ class LauncherGames:
             self.registry.check(directory, inspecting=True)
             evidence.extend([drives.fingerprint(directory), game_directory.executable_state(directory)])
             details = patch_index.read_marker(directory)
+            if self.patcher.is_running(directory, (details or row).get("launcher")):
+                raise PlanError("Close the game before changing this patch.")
             if details is None:
                 if action != "recover":
                     raise PlanError("A move needs the original patch record.")
@@ -198,8 +200,6 @@ class LauncherGames:
         if directory.resolve(strict=True) != directory:
             raise PlanError("The game folder has changed. Select the game again.")
         if action in ("relink", "recover"):
-            if self.patcher.is_running(directory):
-                raise PlanError("Close the game before changing this patch.")
             return self._account(request, directory)
         self.registry.check(directory)
         executables = game_directory.executable_state(directory)
@@ -255,7 +255,8 @@ class LauncherGames:
             planned = asdict(prepared.record)
             apply = partial(self.patcher.apply_patch, directory, prepared)
         else:
-            undo = self.patcher.prepare_unpatch(directory, launcher=existing["launcher"])
+            # Include the incoming prefix on bind and the departing one on unbind.
+            undo = self.patcher.prepare_unpatch(directory, launcher=launcher if action == "bind" else existing["launcher"])
             if action == "cleanup":
                 operations = recovery.cleanup(undo)
                 warnings.append("Backups, modified settings and unrelated files stay in the folder.")

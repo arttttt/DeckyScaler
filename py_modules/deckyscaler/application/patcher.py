@@ -176,19 +176,19 @@ class Patcher:
             raise PermissionError(f"Insufficient permissions for {directory}")
         return target
 
-    def _check_directory(self, directory: Path, *, checked_running: bool = False) -> None:
+    def _check_directory(self, directory: Path, *, checked_running: bool = False, launcher: dict | None = None) -> None:
         if self._is_bundle(directory):
             raise plan.PlanError(BUNDLE_IS_NOT_A_GAME)
         self.patches.check(directory)
         if store_directory(directory.resolve(strict=True)):
             raise plan.PlanError("Choose the game folder instead of the Epic Games Launcher folder.")
-        if not checked_running and self.is_running(directory):
+        if not checked_running and self.is_running(directory, launcher):
             raise plan.PlanError("Close the game before changing its patch.")
 
     def _read_patch(
         self, directory: Path, launcher: dict | None, appid: str | None, *, checked_running: bool = False,
     ) -> tuple[Path, dict]:
-        self._check_directory(directory, checked_running=checked_running)
+        self._check_directory(directory, checked_running=checked_running, launcher=launcher)
         path = _marker_of(directory)
         details = read_marker(directory) or {}
         if _patched_by_upstream(directory):
@@ -686,16 +686,20 @@ class Patcher:
             return _error(str(exc))
         return {"status": "success", "games": games}
 
-    def is_running(self, directory: Path) -> bool:
+    def is_running(self, directory: Path, launcher: dict | None = None) -> bool:
         """Whether a game in `directory` runs: one of its executables is in a process's command line."""
         executables = [exe for exe in directory.iterdir() if exe.suffix.lower() == ".exe" and exe.is_file()]
-        return self._running_executable(executables) is not None
+        return self._running_executable(executables, launcher) is not None
 
-    def _running_executable(self, candidates: list[Path]) -> Path | None:
+    def _running_executable(self, candidates: list[Path], launcher: dict | None = None) -> Path | None:
         if not candidates:
             return None
         lines = processes.command_lines(launching=True) if self.launching else processes.command_lines()
-        return exe_target.running_executable(candidates, lines)
+        drives = ()
+        if launcher is not None:
+            prefixes = {Path(route.game.prefix) for route in launcher_routes.read_routes(launcher) if route.game.prefix}
+            drives = processes.wine_drives(prefixes, lines)
+        return exe_target.running_executable(candidates, lines, drives)
 
     def _is_running(self, game: steam_library.InstalledGame) -> bool:
         return self._running_executable(steam_library.executables(game.install_path)) is not None

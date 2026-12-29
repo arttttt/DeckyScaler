@@ -256,7 +256,7 @@ class UserLibraries:
         for path, name, details in self._to_apply(self.patcher.patched_markers(), choices, installed):
             appid = str(details.get("appid") or "")
             try:
-                if self.patcher.is_running(path):
+                if self.patcher.is_running(path, details.get("launcher")):
                     skipped.append(name)
                     continue
                 result = self.patcher.reapply(path, details)

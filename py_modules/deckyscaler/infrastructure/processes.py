@@ -8,6 +8,7 @@ import re
 import subprocess
 import time
 from datetime import datetime
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +35,23 @@ def command_lines(*, launching: bool = False) -> list[str]:
     while pid in commands:
         pid, _ = commands.pop(pid)
     return [command for _, command in commands.values()]
+
+
+def wine_drives(prefixes: set[Path], lines: list[str]) -> tuple[tuple[str, Path], ...]:
+    """Resolve only drive letters seen in ps, in the launch's Wine or Proton prefixes."""
+    letters = {letter.lower() for line in lines for letter in re.findall(r"([a-zA-Z]:)[\\/]", line)}
+    roots = set()
+    for prefix in prefixes:
+        if not prefix.is_absolute():
+            continue
+        for folder in (prefix, prefix / "pfx"):
+            for letter in letters:
+                try:
+                    root = (folder / "dosdevices" / letter).resolve(strict=True)
+                except (OSError, RuntimeError, ValueError):
+                    continue
+                roots.add((letter, root))
+    return tuple(roots)
 
 
 def wait_while_running(fragment: str, timeout: float, poll: float = 0.5) -> bool:

@@ -11,6 +11,7 @@ from deckyscaler.application.launch_wrapper import LaunchWrapper, WrapperError
 from deckyscaler.application.launcher_games import LauncherGames
 from deckyscaler.application.patcher import Patcher
 from deckyscaler.domain import epic, lutris
+from deckyscaler.infrastructure import processes
 from deckyscaler.infrastructure.game_locator import discovery
 from test_binary_keyvalues import encode
 from test_launch_target import lutris_database
@@ -61,6 +62,28 @@ def epic_game(prefix: Path, drive: Path, app="Quail"):
     if not device.is_symlink():
         device.symlink_to(drive)
     return write(drive / app / "Bin/Game.exe", b"").resolve()
+
+
+def test_dos_process_blocks_preview_and_a_pending_confirmation(home, plugin_home, monkeypatch):
+    exe = epic_game(home / ".wine", home / "disk")
+    games = LauncherGames(Patcher(home))
+    game, = games.list_games()["games"]
+    lines = []
+    monkeypatch.setattr(processes, "command_lines", lambda: lines)
+    proxy = write(exe.parent / "dxgi.dll", b"original")
+    patch = {"action": "patch", "id": game["id"], "dllName": "dxgi.dll", "versionId": NIGHTLY}
+    for request in (patch, {"action": "unpatch", "directory": str(exe.parent)}):
+        lines[:] = [r"wine D:\Other\Bin\Game.exe"]
+        preview = games.preview(request)
+        assert preview["ok"], preview
+        before = proxy.lstat().st_ino, proxy.read_bytes()
+        lines[:] = [r"wine D:\Quail\Bin\Game.exe"]
+        for result in (games.preview(request), games.confirm(request, preview["token"])):
+            assert not result["ok"] and "Close the game" in result["error"]
+            assert (proxy.lstat().st_ino, proxy.read_bytes()) == before
+        lines.clear()
+        confirmed(games, request)
+    assert proxy.read_bytes() == b"original"
 
 
 def test_explicit_and_known_prefixes_resolve_only_their_own_drives(home):

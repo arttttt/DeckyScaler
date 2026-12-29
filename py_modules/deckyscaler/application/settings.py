@@ -175,7 +175,7 @@ class Settings:
         skipped = []
         for path, name, details in patched:
             try:
-                if self.patcher.is_running(path):
+                if self.patcher.is_running(path, details.get("launcher")):
                     skipped.append(name)
                     continue
                 appid = str(details.get("appid") or "") or None
