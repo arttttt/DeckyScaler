@@ -119,14 +119,20 @@ def test_unreal_binaries_dir_is_none_without_a_project_binary(tmp_path):
     assert game_locator.unreal_binaries_dir(root) is None
 
 
-def lutris_library(data, config, game):
+def lutris_database(data, rows):
     data.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(data / "pga.db")
     with db:
         db.execute("CREATE TABLE games (id INTEGER, name, directory, configpath, runner, installed)")
-        db.execute("INSERT INTO games VALUES (7, 'Hades', ?, 'hades-2', 'wine', 1)", (str(game),))
-        db.execute("INSERT INTO games VALUES (8, 'Native', ?, 'hades-2', 'linux', 1)", (str(game),))
+        db.executemany("INSERT INTO games VALUES (?, ?, ?, ?, ?, ?)", rows)
     db.close()
+
+
+def lutris_library(data, config, game):
+    lutris_database(data, [
+        (7, "Hades", str(game), "hades-2", "wine", 1),
+        (8, "Native", str(game), "hades-2", "linux", 1),
+    ])
     make_game_dir(game / "x64")
     write(game / "alt/Alt Game.exe", b"")
     write(game / "store/EpicGamesLauncher.exe", b"")

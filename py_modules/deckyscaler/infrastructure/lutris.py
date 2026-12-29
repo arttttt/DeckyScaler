@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import configparser
+import shlex
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 from deckyscaler.domain import lutris
 from deckyscaler.domain.launch_target import Candidate, Discovery
+from deckyscaler.infrastructure import epic as epic_library
 from deckyscaler.infrastructure import lutris_config
 from deckyscaler.infrastructure.launcher_files import verified_exe
 
@@ -33,8 +36,10 @@ def _entries(db: Path, game_id: str) -> list:
         raise ValueError("Busy Lutris database")
     try:
         with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro&immutable=1", uri=True)) as connection:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(games)")}
+            service = "CASE WHEN service = 'egs' THEN service_id END" if {"service", "service_id"} <= columns else "NULL"
             return connection.execute(
-                "SELECT id, name, directory, configpath FROM games WHERE installed = 1 AND runner = 'wine' "
+                f"SELECT id, name, directory, configpath, {service} FROM games WHERE installed = 1 AND runner = 'wine' "
                 "AND (? = '' OR id = ?) ORDER BY id", (game_id, game_id)
             ).fetchall()
     except sqlite3.Error as exc:
@@ -46,7 +51,7 @@ def _expanded(path: str, home: Path) -> str:
 
 
 def _game(home: Path, config: Path, db: Path, row: tuple, selected: str | None) -> Discovery:
-    game_id, name, directory, key = row
+    game_id, name, directory, key, epic_id = row
     if not isinstance(game_id, int) or not isinstance(name, str) or not isinstance(directory, str):
         raise ValueError("Invalid Lutris entry")
     if not isinstance(key, str) or not key or Path(key).name != key or key == "..":
@@ -58,12 +63,25 @@ def _game(home: Path, config: Path, db: Path, row: tuple, selected: str | None) 
     candidates, issues = [], []
     for variant, launch in lutris.variants(game, configs, selected).items():
         exe = _expanded(launch.get("exe", ""), home)
-        target = verified_exe(directory, exe)
-        if not target or "command" in launch:
+        source = lutris.source(exe, launch)
+        if source == "lutris_epic":
+            client = Path(directory) / exe.replace("\\", "/")
+            if not client.is_absolute() or not client.is_file() or not Path(prefix).is_absolute():
+                issues.append(f"Check the Epic client and Wine prefix for Lutris game {game_id}.")
+                continue
+            result = epic_library.shortcut(home, "", prefix, client, shlex.split(launch.get("args", "")), epic_id)
+            route = f"{game_id}/{variant}" if variant else str(game_id)
+            candidates.extend(
+                replace(candidate, source=source, instance=str(db), variant=route) for candidate in result.candidates
+            )
+            issues.extend(result.issues)
+            continue
+        target = verified_exe(directory, exe) if source else None
+        if not target:
             issues.append(f"Choose the game executable manually for Lutris game {game_id}.")
             continue
         candidates.append(Candidate(
-            "lutris", str(db), str(game_id), name, str(Path(directory).resolve(strict=True)), str(target),
+            source, str(db), str(game_id), name, str(Path(directory).resolve(strict=True)), str(target),
             prefix, variant,
         ))
     return Discovery(tuple(candidates), tuple(issues))

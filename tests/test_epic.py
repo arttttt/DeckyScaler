@@ -1,14 +1,17 @@
 """Classic Epic installations are scoped to a launcher's Wine prefix."""
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
 
 from conftest import write
-from deckyscaler.domain import epic
+from deckyscaler.application.launch_wrapper import LaunchWrapper, WrapperError
+from deckyscaler.domain import epic, lutris
 from deckyscaler.infrastructure.game_locator import discovery
 from test_binary_keyvalues import encode
+from test_launch_target import lutris_database
 
 MANIFESTS = "drive_c/ProgramData/Epic/EpicGamesLauncher/Data/Manifests"
 URL = "com.epicgames.launcher://apps/ns%3Aitem%3AQuail?action=launch&silent=true"
@@ -106,3 +109,63 @@ def test_preview_corrupt_manifests_and_missing_prefix_leave_external_game_alone(
     prefix.rename(home / "gone")
     assert not discovery(home, prefix=str(prefix)).read_instances
     assert exe.is_file()
+
+
+def test_a_custom_command_or_external_helper_cannot_claim_an_epic_launch():
+    assert lutris.source("Game.exe", {}) == "lutris"
+    assert lutris.source("EpicGamesLauncher.exe", {"args": URL}) == "lutris_epic"
+    assert lutris.source("Game.exe", {"args": URL}) is None
+    assert lutris.source("EpicGamesLauncher.exe", {"command": "", "args": URL}) is None
+
+
+def lutris_games(home, prefix):
+    client = write(prefix / "drive_c/Epic Games/Launcher/Bin/EpicGamesLauncher.exe", b"")
+    data = home / ".var/app/net.lutris.Lutris/data/lutris"
+    rows = []
+    for game_id, app in enumerate(("Quail", "Other", ""), 1):
+        rows.append((game_id, "Shared client", str(client.parent), str(game_id), "wine", 1))
+        args = "-opengl -" + URL.replace("Quail", app) if app else "-opengl"
+        config = f"game:\n  exe: {client.name}\n  prefix: {prefix}\n  args: {args}\n"
+        write(data / f"games/{game_id}.yml", config.encode())
+    lutris_database(data, rows)
+    return data
+
+
+def test_lutris_redirects_to_the_exact_epic_game_and_blocks_the_wrapper(home):
+    prefix = home / "custom"
+    data = lutris_games(home, prefix)
+    one = epic_game(prefix, home / "games")
+    two = epic_game(prefix, home / "games", "Other")
+    epic_game(home / ".wine", home / "elsewhere")
+    wrapper = LaunchWrapper(home, {"STEAM_COMPAT_INSTALL_PATH": str(two.parent)})
+    for game_id, expected in ((1, [one]), (2, [two]), (3, [two, one])):
+        args = f"run net.lutris.Lutris lutris:rungameid/{game_id}"
+        entry = {"appid": 42, "Exe": "flatpak", "LaunchOptions": args}
+        write(home / ".local/share/Steam/userdata/1/config/shortcuts.vdf", encode({"shortcuts": {"0": entry}}))
+        found = discovery(home, appid="42")
+        assert [c.exe for c in found.candidates] == list(map(str, expected))
+        assert all(c.source == "lutris_epic" and c.flatpak and c.variant == str(game_id) for c in found.candidates)
+        with pytest.raises(WrapperError):
+            wrapper.locate(["flatpak", *args.split()])
+    (data / "games/3.yml").unlink()
+    assert not discovery(home, appid="42").candidates
+
+
+def test_lutris_epic_rejects_conflicting_service_id_or_prefix(home):
+    prefix = home / "p1"
+    data = lutris_games(home, prefix)
+    epic_game(prefix, home / "disk")
+    epic_game(home / "p2", home / "other")
+    db = sqlite3.connect(data / "pga.db")
+    with db:
+        db.execute("ALTER TABLE games ADD COLUMN service")
+        db.execute("ALTER TABLE games ADD COLUMN service_id")
+        db.execute("UPDATE games SET service = 'egs', service_id = 'Other' WHERE id = 1")
+    db.close()
+    entry = {"appid": 42, "Exe": "flatpak", "LaunchOptions": "run net.lutris.Lutris lutris:rungameid/1"}
+    write(home / ".local/share/Steam/userdata/1/config/shortcuts.vdf", encode({"shortcuts": {"0": entry}}))
+    assert not discovery(home, appid="42").candidates
+    config = data / "games/1.yml"
+    config.write_text(config.read_text().replace("Quail", "Other").replace(str(prefix), str(home / "p2")))
+    epic_game(home / "p2", home / "other", "Other")
+    assert not discovery(home, appid="42").candidates

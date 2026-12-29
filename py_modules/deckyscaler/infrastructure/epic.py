@@ -38,9 +38,11 @@ def _game(prefix: Path, item: dict) -> Candidate:
     return Candidate("epic", str(prefix), item["AppName"], name, str(install), str(exe), str(prefix))
 
 
-def games(folder: Path, args: list[str]) -> Discovery:
+def games(folder: Path, args: list[str], expected_id: str | None = None) -> Discovery:
     try:
         selected = epic.launch_id(args)
+        if expected_id and (not selected or selected[-1] != expected_id):
+            return Discovery(issues=("The Lutris game and Epic launch ID disagree. Check the game configuration.",))
         prefix = _prefix(folder)
         if next(prefix.glob(_PREVIEW), None):
             return Discovery(issues=("Epic Games Launcher Preview needs manual game folder selection.",))
@@ -71,7 +73,9 @@ def known_games(home: Path) -> Discovery:
     return Discovery.combine(*(games(path, []) for path in folders if (path / _MANIFESTS).is_dir()))
 
 
-def shortcut(home: Path, appid: str, prefix: str, client: Path, args: list[str]) -> Discovery:
+def shortcut(
+    home: Path, appid: str, prefix: str, client: Path, args: list[str], expected_id: str | None = None,
+) -> Discovery:
     """A shortcut may point inside the client prefix, specify it, or use Steam's compatdata."""
     try:
         folders = [Path(prefix)] if prefix else []
@@ -85,7 +89,7 @@ def shortcut(home: Path, appid: str, prefix: str, client: Path, args: list[str])
             folders = [path for path in folders if path.is_dir()]
         prefixes = {_prefix(path) for path in folders}
         if len(prefixes) == 1:
-            return games(prefixes.pop(), args)
+            return games(prefixes.pop(), args, expected_id)
     except (OSError, RuntimeError, ValueError):
         pass
     return Discovery(issues=("Choose the Wine or Proton prefix for this Epic shortcut.",))
