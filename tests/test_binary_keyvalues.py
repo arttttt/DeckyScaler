@@ -73,6 +73,13 @@ def test_shortcuts_are_named_by_the_unsigned_appid_steams_other_files_use():
     assert steam.shortcut_names({}) == {}
 
 
+def test_shortcut_lookup_preserves_duplicate_and_unnamed_targets():
+    entries = {"0": {"appid": -1, "exe": "heroic"}, "1": {"appid": -1, "exe": "flatpak"}}
+    assert list(steam.shortcut_entries({"shortcuts": entries})) == [
+        ("4294967295", entries["0"]), ("4294967295", entries["1"])
+    ]
+
+
 def test_an_app_is_named_by_its_manifest_else_its_shortcut_else_not_at_all():
     named = steam.name_apps(["730", "2416629777", "1245620"], {"730": "Counter-Strike 2"}, {"2416629777": "Heroic"})
 
