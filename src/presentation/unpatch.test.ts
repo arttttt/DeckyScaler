@@ -5,6 +5,7 @@ import { unpatchOutcome, unpatchStep, unpatchSubject } from "./unpatch";
 const reset = (overrides: Partial<Extract<UnpatchPreview, { mode: "reset" }>> = {}): UnpatchPreview => ({
   status: "success",
   mode: "reset",
+  confirmation: "reset-preview",
   target_dir: "/games/Old Game",
   evidence: "marker",
   remove: ["dxgi.dll", "OptiScaler.ini"],
@@ -16,7 +17,9 @@ const reset = (overrides: Partial<Extract<UnpatchPreview, { mode: "reset" }>> = 
 
 describe("unpatch step", () => {
   it("undoes a patch record at once, with nothing to confirm", () => {
-    expect(unpatchStep({ status: "success", mode: "record", target_dir: "/games/New" }, "New")).toEqual({ kind: "now" });
+    const record = { status: "success", mode: "record", target_dir: "/games/New", confirmation: "record-preview" } as const;
+    expect(unpatchStep(record, "New")).toEqual({ kind: "now", token: "record-preview" });
+    expect(unpatchStep({ ...record, confirmation: "" }, "New").kind).toBe("refused");
   });
 
   it("passes a refusal through without offering anything", () => {
@@ -29,6 +32,7 @@ describe("unpatch step", () => {
   it("asks before resetting a Decky Framegen patch: why, where, what is restored and removed, and the launch options", () => {
     expect(unpatchStep(reset(), "Old Game")).toEqual({
       kind: "confirm",
+      token: "reset-preview",
       title: "Unpatch Old Game?",
       lines: [
         "Decky Framegen patched this game.",

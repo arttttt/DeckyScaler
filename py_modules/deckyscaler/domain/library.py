@@ -211,6 +211,8 @@ class Installed:
     files: tuple[str, ...] | None = None
     """Every file the version was unpacked with, relative to its files' directory; None for a version installed
     before the library kept the list, whose files are taken as they are."""
+    checksums: dict[str, str] | None = None
+    """SHA-256 of game files from a verified download. Older installations have no trusted baseline."""
 
 
 def entry(version: Available, installed_at: str, files: frozenset[str]) -> Installed:
@@ -237,7 +239,7 @@ def entry_json(installed: Installed) -> dict:
     return {**installed.__dict__, "files": None if installed.files is None else list(installed.files)}
 
 
-_TEXT_FIELDS = tuple(name for name in Installed.__dataclass_fields__ if name != "files")
+_TEXT_FIELDS = tuple(name for name in Installed.__dataclass_fields__ if name not in ("files", "checksums"))
 
 
 def parse_entry(data: object) -> Installed | None:
@@ -246,10 +248,14 @@ def parse_entry(data: object) -> Installed | None:
     if not isinstance(data, dict):
         return None
     listed = data.get("files")
+    checksums = data.get("checksums")
+    if checksums is not None and not isinstance(checksums, dict):
+        return None
     try:
         installed = Installed(
             **{name: str(data[name]) for name in _TEXT_FIELDS},
             files=tuple(str(path) for path in listed) if isinstance(listed, list) else None,
+            checksums=checksums,
         )
     except KeyError:
         return None
@@ -334,6 +340,7 @@ class Users:
 
     patched: tuple[str, ...] = ()
     away: tuple[str, ...] = ()
+    unresolved: tuple[str, ...] = ()
 
 
 def _are(names: tuple[str, ...]) -> str:
@@ -347,6 +354,11 @@ def removal_refused(version_id: str, listed: set[str], users: Users) -> str | No
         return f"{version_id} is not in the library."
     if users.patched:
         return f"{_are(users.patched)} patched with {version_id}. Unpatch them first."
+    if users.unresolved:
+        return (
+            f"{', '.join(users.unresolved)} may still use {version_id}. "
+            "Check the patch on the Games page before removing this version."
+        )
     if users.away:
         them = "it" if len(users.away) == 1 else "them"
         return (

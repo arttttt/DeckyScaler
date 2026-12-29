@@ -10,7 +10,7 @@ OptiScaler takes the upscaling a game already has (DLSS, FSR 2 and newer, or XeS
 
 DeckyScaler downloads OptiScaler from its own releases, stable or nightly, and each game runs the version you pick for it. The settings come from that version's `OptiScaler.ini`, so a new OptiScaler brings its new settings without waiting for a plugin update. With OptiScaler 10 a game can also get upscaling and frame generation libraries OptiScaler doesn't ship, downloaded from the plugin or brought by you. Proton builds install from the plugin as well.
 
-Every patch is recorded, so Unpatch undoes exactly what it did, launch options included. A game the original Decky Framegen patched can be reset to its own files.
+DeckyScaler records each patch so it can undo its changes, including Steam launch options it set. Review any launcher settings you added yourself after unpatching. A game the original Decky Framegen patched can be reset to its own files.
 
 DeckyScaler itself runs nothing inside a game: a game loads OptiScaler and the libraries picked for it. The plugin's settings reach a game when it is patched, on each change, and when the game closes; to change something while the game runs, use OptiScaler's in-game menu.
 
@@ -22,7 +22,7 @@ DeckyScaler itself runs nothing inside a game: a game loads OptiScaler and the l
 - **Game pages**: a **DeckyScaler** button on a game's page in Steam opens the game's page in the plugin: its OptiScaler version, proxy DLL, libraries and **OptiScaler settings**, and Patch / Unpatch. **DeckyScaler → Settings** turns the button off, with no Steam restart; **Open game page** in the Quick Access panel opens the same page.
 - **Proton builds**: **DeckyScaler → Proton** installs GE-Proton and Proton-CachyOS into Steam and removes them (see [Proton builds](#proton-builds)).
 - **Settings**: **DeckyScaler → Settings** holds the plugin's own settings, apart from OptiScaler's: for now, whether the button on Steam's game pages shows.
-- **Advanced**: **DeckyScaler → Advanced** patches any directory, such as a game outside Steam, and copies launch options or the launch wrapper's commands (see [Games outside Steam](#games-outside-steam) and [The launch wrapper](#the-launch-wrapper)).
+- **Advanced** finds [Windows games outside Steam](#games-outside-steam), lets you pick a directory manually and copies commands for [the launch wrapper](#the-launch-wrapper).
 - **Updates**: **DeckyScaler → Updates** checks this repository's releases (on opening, and by a button) and installs a newer one through Decky; the Quick Access panel says when one is out. **Developer mode** there adds development builds, at your own risk.
 - **OptiScaler Wiki**: a button on the Advanced page opens OptiScaler's documentation.
 - **Steam installs**: native and Flatpak Steam both work, with nothing to set.
@@ -36,12 +36,37 @@ DeckyScaler itself runs nothing inside a game: a game loads OptiScaler and the l
 5. **Unpatch**: **Unpatch this game** removes what the patch placed, puts back the game files it replaced, and gives the game its launch options from before.
 
 ### Games outside Steam
-**DeckyScaler → Advanced** patches a directory: pick the OptiScaler version and proxy DLL, then **Select directory** (where the game's EXE is) → **Patch directory**. **Copy launch options** copies the launch options the game then needs, for a non-Steam shortcut in Steam; another launcher needs the same `WINEDLLOVERRIDES` set its own way. **Unpatch directory**, or the directory's row in **DeckyScaler → Games**, undoes the patch.
+
+Open **DeckyScaler** on the game's Steam shortcut or go to **DeckyScaler → Advanced → Launcher games**. Close the game and let updates finish. Pick the installation and check the full path to the EXE that runs the game. Use **Choose game EXE** for another executable inside that installation. Select the OptiScaler version and proxy DLL, then review the folder, affected games and files before confirming.
+
+- For **Heroic**, DeckyScaler looks up installed Epic games. Check the profile and installation path when native and Flatpak copies have the same title.
+- **Lutris** uses the selected launch configuration for a Windows game running through Wine. If Lutris starts Epic, check the game in that client's prefix.
+- **Classic Epic Games Launcher** uses installed game manifests in the client's Wine or Proton prefix. A prefix is the Windows environment containing `drive_c`. Use **Choose Epic Games Launcher prefix** if needed, then select the game. Never patch the folder containing `EpicGamesLauncher.exe`.
+
+**Manual selection** is available for Epic Games Launcher Preview, custom launch commands, or missing or unreadable launcher data. In **Advanced**, pick a version and proxy, then **Select directory** beside the manual controls. Choose the folder containing the Windows game EXE and press **Patch directory**. **Copy launch options** is for a Steam shortcut that starts the game directly. Use **Unpatch directory** or the directory's row in **Games** to undo a manual patch. Native Linux games and emulators are outside this workflow.
+
+#### Set up and check each launch
+
+DeckyScaler leaves launcher settings, the Wine registry and Flatpak permissions unchanged. Follow the instructions for the chosen proxy. These examples use `dxgi.dll`.
+
+- In **Heroic**, open the game's settings and find **Environment Variables**. Use the key `WINEDLLOVERRIDES` and value `dxgi=n,b`. Keep unrelated entries, for example `winhttp=n,b;dxgi=n,b`. Check for an existing rule for the same DLL before editing.
+- For **direct Lutris Wine** launches, use **Runner options → DLL overrides** with key `dxgi` and value `n,b`. Check other launches sharing that profile.
+- For **Epic**, including through Lutris, open [`winecfg`](https://github.com/wine-mirror/wine/blob/master/programs/winecfg/winecfg.rc) with the runner and prefix used by the game. Under **Applications → Add application**, select the game's actual EXE. Keep that application selected, then open **Libraries**, add `dxgi` and set its load order to **Native then Builtin**. Avoid changing **Default Settings**. This rule can affect another game with the same EXE name in that prefix. Check for conflicting Proton or launcher overrides first. A running client may keep its previous environment.
+- An **ASI** proxy needs an ASI loader in the game. A Wine DLL override alone cannot load it.
+- For **Flatpak**, check that each launcher can read the game folder and the selected version's linked files under `~/deckyscaler/library`. Use the version folder shown in the launch instructions. Read access applies to the whole app. Keep existing permissions and recheck access after changing versions.
+
+Installed files alone cannot confirm that OptiScaler loaded. Restart the launcher, run the game, check the loaded DLL path in the game process and check OptiScaler's menu or log. Repeat with the launcher already open. Recheck each launch method after a game update, proxy change or move.
+
+#### Manage a shared patch
+
+**DeckyScaler → Games → Launcher games** keeps saved patches accessible after a shortcut or launcher entry disappears. One DLL folder shares one proxy, OptiScaler version and settings file. Choose **Use existing patch** to link another launch method. **Unlink launch method** keeps the files for the other launches. **Unpatch** affects them all. Remove only obsolete overrides and check for a wrapper that would patch the game again.
+
+If a game moved, use **Refresh launcher games** or **Find a patch by folder** and review the old and new locations. After uninstalling a game, review any identified leftovers separately. Reconnect a missing drive to check its files. The patch can keep an OptiScaler version in use until its links are accounted for. **Forget patch** leaves files in place and releases that protection. Removing the version later can break links on the disconnected drive.
 
 ### The launch wrapper
 The wrapper patches a game each time it starts instead of once from the plugin. **Copy Patch Command** (on the Advanced page) copies `~/deckyscaler/patch %command%` for a game's launch options. While it is there, every launch checks the patch and patches again when a placed file went missing or another version or proxy DLL is asked for, even after DeckyScaler is uninstalled.
 
-- It works as Steam launch options, for Lutris games (it finds the game's directory from Lutris), and as a wrapper in launchers that run one before the game, such as Heroic.
+- Use it as Steam launch options or in a launcher that runs a wrapper before the game. For a shared client or an ambiguous launch, use [Launcher games](#games-outside-steam) and review the game's EXE first.
 - Variables set before it: `DECKYSCALER_VERSION=<version>` (for example `nightly-20261116`; unset keeps the version the game is patched with, else the newest), `DLL=<proxy DLL>` (default `dxgi.dll`), `PRESERVE_INI=false` (starts the game's `OptiScaler.ini` over), and OptiScaler settings (see [below](#optiscaler-settings-as-environment-variables)).
 - To take it out, put the command **Copy Unpatch Command** copies (`~/deckyscaler/unpatch %command%`) there instead and start the game once; then the launch option can go.
 
@@ -55,7 +80,7 @@ A game the original Decky Framegen patched says so in its status ("Patched by De
 - A setting set here replaces a change to it in OptiScaler's in-game menu once the game closes; settings left on auto stay as the menu saved them.
 
 ### OptiScaler settings as environment variables
-Games started through the [launch wrapper](#the-launch-wrapper) also take OptiScaler settings from environment variables set before it; a game patched from the plugin's panel doesn't read them. This is useful for giving several games the same settings by the time they start.
+The [launch wrapper](#the-launch-wrapper) applies environment variables only to an `OptiScaler.ini` that DeckyScaler placed. If the game already had an INI, the wrapper leaves it untouched. Patching from the panel ignores these variables.
 
 For example, considering the following sample from an OptiScaler 10 `OptiScaler.ini`:
 ```
@@ -117,7 +142,7 @@ OptiScaler 10 takes libraries beside its own: providers, folders it selects by n
 - *Add from file…* adds what you brought onto the device (in Desktop Mode it is in Downloads; a USB drive is under `/run/media`): a provider's zip or folder, a DLL, or a zip of several DLLs such as Intel's XeSS SDK.
 - Every provider on the device goes into every game patched with OptiScaler 10, picked or not, so OptiScaler's own overlay offers it. OptiScaler lists a frame generation provider such as ANR only while *FG Input* is *DLSSG via Nvngx*: set it, then pick *Apex Neural Rendering FG* in the *FG Nvngx* list that takes *FG Output*'s place, save, and restart the game. Two versions of one provider share its folder name: a game gets the picked one, else the one added last. A DLL goes in only when picked: OptiScaler finds it through the ini key the pick sets, and its overlay has no such choice.
 - Pick a library for every game per slot, **Upscaler** and **Frame generation**, and a game's own on its page (or *None*). Picking it is what turns it on: the patch copies it into the game (a provider into OptiScaler's `custom/`, a DLL into `OptiScaler/user-libraries/`, never over OptiScaler's own copy) and sets the ini keys that select and find it, ANR's own settings included. Those keys show as *Set by …* in the settings and change with the library. A frame generation DLL is only pointed at: turn frame generation on in OptiScaler's settings (`FGInput`, `FGOutput`). ANR needs a game with DLSS frame generation turned on.
-- A pick reaches a patched game only when it is patched again, so picking one asks to patch the games it reaches right away (*Patch again now*; running games are skipped). *Later* leaves a note under the picks with *Apply to it* (or *Apply to them*); the launch wrapper keeps a game's picks until then. A library downloaded, added or removed reaches Steam games at their next launch (the launch wrapper patches them again) and other patched games once patched again. Unpatching removes what a library put into the game, its logs included.
+- A pick reaches a patched game only when it is patched again, so picking one asks to patch the games it reaches right away (*Patch again now*; running games are skipped). *Later* leaves a note under the picks with *Apply to it* (or *Apply to them*); the launch wrapper keeps a game's picks until then. A library downloaded, added or removed reaches Steam games at their next launch (the launch wrapper patches them again) and other patched games once patched again. Unpatch removes recorded library files. Logs created by a provider and other untracked files can remain in the game folder.
 - OptiScaler 0.9.x takes no libraries. In a game, OptiScaler's overlay names the upscaler and frame generation running (XeSS with its version); its log lists where each DLL was loaded from.
 
 ## Technical Details

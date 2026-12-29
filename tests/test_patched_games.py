@@ -121,13 +121,14 @@ def test_a_missing_proxy_and_an_unfinished_patch_are_told(plugin, plugin_home, t
     assert games[str(unfinished)]["record"] == "incomplete"
 
 
-def test_a_directory_whose_marker_is_gone_leaves_the_list_and_the_index(plugin, plugin_home, tmp_path):
+def test_a_directory_whose_marker_is_gone_is_listed_for_review(plugin, plugin_home, tmp_path):
     game = make_game_dir(tmp_path / "games" / "Game")
     run(plugin.manual_patch_directory(str(game), "dxgi.dll", STABLE))
     (game / "DECKYSCALER_PATCH").unlink()
 
     assert run(plugin.patched_games())["games"] == []
-    assert json.loads((plugin_home / "patched.json").read_text()) == {}
+    away, = run(plugin.patched_games())["away"]
+    assert (away["directory"], away["reason"], away["forgettable"]) == (str(game), "missing_marker", False)
 
 
 def test_games_are_ordered_by_name_whatever_its_case(plugin, plugin_home, steam_library):

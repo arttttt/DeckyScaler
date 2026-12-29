@@ -46,7 +46,7 @@
       },
       "Game.exe": "game:Game.exe",
       "OptiScaler": "<dir>",
-      "OptiScaler.ini": "[Upscalers]\nDx12Upscaler=fsr31\n\n[FrameGen]\nFGType=nukems\n\n[Menu]\nUseHQFont=true\n",
+      "OptiScaler.ini": "[Upscalers]\nDx12Upscaler=auto\n\n[FrameGen]\nFGType=nukems\n\n[Menu]\nUseHQFont=auto\n",
       "OptiScaler/D3D12_OptiScaler": "<dir>",
       "OptiScaler/D3D12_OptiScaler/D3D12Core.dll": "-> <library>/nightly-20261023/files/OptiScaler/D3D12_OptiScaler/D3D12Core.dll",
       "OptiScaler/amd_fidelityfx_upscaler_dx12.dll": "-> <library>/nightly-20261023/files/OptiScaler/amd_fidelityfx_upscaler_dx12.dll",

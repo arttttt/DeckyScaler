@@ -5,8 +5,10 @@
 # only launches the game. Running the game once is enough; the launch option can
 # be removed afterwards.
 
-set -x
-exec > >(tee -i /tmp/deckyscaler-unpatch.log) 2>&1
+# Launch arguments can include a store sign-in code.
+set +x
+# Replace the logging subshell so the running-game check won't see a second copy of the launch command.
+exec > >(exec tee -i /tmp/deckyscaler-unpatch.log) 2>&1
 
 error_exit() {
   echo " $1"

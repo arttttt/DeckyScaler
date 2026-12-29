@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InstalledLibrary } from "../api";
-import { GameStatus, fsr4Line, gameToShow, toneColor, gamePageTitle, gamePickerView, gameVersionLine, quickPatchWith, libraryReady, patchButton, patchChoice, steamGameView } from "./patching";
+import { GameStatus, fsr4Line, gameToShow, toneColor, gamePageKind, gamePageTitle, gamePickerView, gameVersionLine, quickPatchWith, libraryReady, patchButton, patchChoice, steamGameView } from "./patching";
 
 const LIBRARY: InstalledLibrary = {
   damaged: [],
@@ -109,11 +109,24 @@ describe("game version line", () => {
 });
 
 describe("steam game view", () => {
+  it("uses launcher discovery only after Steam reports an unknown game", () => {
+    expect(gamePageKind(null)).toBe("loading");
+    expect(gamePageKind({ status: "error", install_found: false })).toBe("steam");
+    expect(gamePageKind({ status: "success", name: "Away", install_found: false })).toBe("steam");
+    expect(gamePageKind({ status: "success", install_found: false })).toBe("shortcut");
+  });
+
   const base = { gameSelected: true, statusLoading: false, busy: null, dllName: "dxgi.dll", ready: true };
   const patched: GameStatus = {
     status: "success", install_found: true, patched: true, dll_name: "dxgi.dll",
     optiscaler_version: "stable-0.9.4",
   };
+
+  it("warns when a shared version changed even though the game still has its proxy", () => {
+    const view = steamGameView({ ...base, status: { ...patched, version_changed: true } });
+    expect(view.status.tone).toBe("warning");
+    expect(view.versionLine).toContain("Download again");
+  });
 
   it("offers patching an unpatched game and reinstalling or switching a patched one", () => {
     const unpatched = steamGameView({ ...base, status: { status: "success", install_found: true, patched: false } });

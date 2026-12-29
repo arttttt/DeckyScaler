@@ -9,6 +9,7 @@ from pathlib import Path
 
 import decky
 
+from deckyscaler.application.launcher_games import LauncherGames
 from deckyscaler.application.plugin_updates import PluginUpdates, Report
 from deckyscaler.application.preferences import PluginPreferences
 from deckyscaler.application.library import Library
@@ -87,6 +88,15 @@ class Plugin:
     async def list_installed_games(self) -> dict:
         return await asyncio.to_thread(self._patcher().list_games)
 
+    async def list_launcher_games(self, prefix: str = "", appid: str = "") -> dict:
+        return await asyncio.to_thread(LauncherGames(self._patcher()).list_games, prefix, appid)
+
+    async def preview_launcher_action(self, request: dict) -> dict:
+        return await asyncio.to_thread(LauncherGames(self._patcher()).preview, request)
+
+    async def confirm_launcher_action(self, request: dict, token: str) -> dict:
+        return await asyncio.to_thread(LauncherGames(self._patcher()).confirm, request, token)
+
     async def manual_patch_directory(
         self,
         directory: str,
@@ -98,8 +108,10 @@ class Plugin:
     async def preview_unpatch_directory(self, directory: str) -> dict:
         return await asyncio.to_thread(self._patcher().preview_unpatch_directory, directory)
 
-    async def manual_unpatch_directory(self, directory: str, confirmed_reset: bool = False) -> dict:
-        return await asyncio.to_thread(self._patcher().unpatch_user_directory, directory, confirmed_reset)
+    async def manual_unpatch_directory(
+        self, directory: str, confirmed_reset: bool = False, confirmation: str | None = None,
+    ) -> dict:
+        return await asyncio.to_thread(self._patcher().unpatch_user_directory, directory, confirmed_reset, confirmation)
 
     # ── OptiScaler settings ───────────────────────────────────────────────────
 
@@ -140,8 +152,11 @@ class Plugin:
     async def preview_unpatch_game(self, appid: str, current_launch_options: str | None = None) -> dict:
         return await asyncio.to_thread(self._patcher().preview_unpatch_game, appid, current_launch_options)
 
-    async def unpatch_game(self, appid: str, current_launch_options: str | None = None, confirmed_reset: bool = False) -> dict:
-        return await asyncio.to_thread(self._patcher().unpatch_game, appid, current_launch_options, confirmed_reset)
+    async def unpatch_game(
+        self, appid: str, current_launch_options: str | None = None, confirmed_reset: bool = False,
+        confirmation: str | None = None,
+    ) -> dict:
+        return await asyncio.to_thread(self._patcher().unpatch_game, appid, current_launch_options, confirmed_reset, confirmation)
 
     # ── OptiScaler library ────────────────────────────────────────────────────
 
@@ -300,9 +315,6 @@ class Plugin:
 
     async def patched_games(self) -> dict:
         return await asyncio.to_thread(self._patcher().patched_games)
-
-    async def forget_patched(self, directory: str) -> dict:
-        return await asyncio.to_thread(self._patcher().forget, directory)
 
     async def get_path_defaults(self) -> dict:
         return self._patcher().path_defaults()

@@ -21,6 +21,10 @@
         ],
         "dll_name": "version.dll",
         "family": "10",
+        "fingerprints": {
+          "OptiScaler.ini": "85a73073d2cedfd32476524a62146e6ee88a19fcda3aa36e1a09355c2b24ea52",
+          "version.dll.b": "af56f5d8b09a4eac1e841f03f58507d37b26d3f41677bddec743afea74505a88"
+        },
         "format": 2,
         "game_name": "",
         "libraries": [],

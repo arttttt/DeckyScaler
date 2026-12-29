@@ -5,8 +5,10 @@
 # Patching is done by the plugin's Python core (~/deckyscaler/deckyscaler); this script
 # only launches the game.
 
-set -x
-exec > >(tee -i /tmp/deckyscaler-patch.log) 2>&1
+# Launch arguments can include a store sign-in code.
+set +x
+# Replace the logging subshell so the running-game check won't see a second copy of the launch command.
+exec > >(exec tee -i /tmp/deckyscaler-patch.log) 2>&1
 
 error_exit() {
   echo " $1"

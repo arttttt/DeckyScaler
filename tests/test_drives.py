@@ -5,7 +5,27 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from deckyscaler.infrastructure import drives
+
+
+def test_confirming_a_directory_depends_on_its_real_target_and_drive(media, tmp_path):
+    card = media.put_in("SD", "ABC")
+    game = card / "Game"
+    game.mkdir()
+    link = tmp_path / "alias"
+    link.symlink_to(game)
+    original = drives.fingerprint(link)
+    assert original == drives.fingerprint(game)
+    assert original[1] == "ABC"
+
+    game.rename(card / "Old")
+    game.mkdir()
+    assert drives.fingerprint(link) != original
+    (media.by_uuid / "ABC").unlink()
+    with pytest.raises(OSError):
+        drives.fingerprint(link)
 
 
 def test_a_directory_gone_from_a_mounted_drive_is_gone(media):

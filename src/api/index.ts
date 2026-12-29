@@ -23,7 +23,7 @@ export const runManualPatch = callable<
   }
 >("manual_patch_directory");
 
-export const runManualUnpatch = callable<[directory: string, confirmed_reset: boolean], UnpatchResult>(
+export const runManualUnpatch = callable<[directory: string, confirmed_reset: boolean, confirmation: string], UnpatchResult>(
   "manual_unpatch_directory"
 );
 
@@ -46,6 +46,7 @@ export const getGameStatus = callable<
     lacks_version_files?: boolean;
     /** Files a game gets from its version are gone from the version: downloading it again brings them back. */
     version_incomplete?: boolean;
+    version_changed?: boolean;
   }
 >("get_game_status");
 
@@ -77,7 +78,7 @@ export const patchGame = callable<
 /** current_launch_options is null when Steam didn't say what they are; launch_options in the answer is what Steam is
  *  to set, null to leave them. */
 export const unpatchGame = callable<
-  [appid: string, current_launch_options: string | null, confirmed_reset: boolean],
+  [appid: string, current_launch_options: string | null, confirmed_reset: boolean, confirmation: string],
   UnpatchResult
 >("unpatch_game");
 
@@ -95,7 +96,7 @@ export type InstalledVersion = {
   size: number;
   /** Whether a game patched with it takes the user's libraries (OptiScaler 10 does). */
   libraries: boolean;
-  /** Files it was unpacked with are gone from it: Download again brings them back. */
+  /** Files are missing or changed. Download again restores them. */
   incomplete: boolean;
 };
 
@@ -410,10 +411,11 @@ export const PLUGIN_DOWNLOAD_EVENT = "plugin_download";
 /** What Unpatch will do: undo the patch record (nothing to confirm), or, for a Decky Framegen
  *  version's patch, a reset the user confirms after seeing what it changes. */
 export type UnpatchPreview =
-  | { status: "success"; mode: "record"; target_dir: string; name?: string }
+  | { status: "success"; mode: "record"; confirmation: string; target_dir: string; name?: string }
   | {
       status: "success";
       mode: "reset";
+      confirmation: string;
       target_dir: string;
       evidence: "marker" | "backups" | "leftovers";
       remove: string[];
@@ -494,6 +496,7 @@ export const gameClosed = callable<[appid: string], { status: string; applied?: 
 
 /** A game or directory the plugin patched; appid is "" for a directory patched by path. */
 export type PatchedGame = {
+  launcher?: boolean;
   directory: string;
   name: string;
   appid: string;
@@ -506,6 +509,7 @@ export type PatchedGame = {
   lacks_version_files: boolean;
   /** Files a game gets from its version are gone from the version: downloading it again brings them back. */
   version_incomplete: boolean;
+  version_changed?: boolean;
   patched_at: string | null;
   /** Its marker's record: whole, stopped before the last file, or damaged (patching again repairs it). */
   record: "ok" | "incomplete" | "damaged";
@@ -522,11 +526,17 @@ export type PatchedGame = {
   own_settings: boolean;
 };
 
-/** A patched game on a drive that isn't mounted: its patch can't be read until the drive is back. */
-export type AwayGame = { directory: string; name: string };
+/** A saved patch whose folder or marker is unavailable. The backend decides which actions are safe. */
+export type AwayGame = {
+  directory: string;
+  name: string;
+  launcher: boolean;
+  message: string;
+  can_finish: boolean;
+  forgettable: boolean;
+  versions: string[];
+};
 
 export type PatchedGames = { status: string; message?: string; games?: PatchedGame[]; away?: AwayGame[] };
 
 export const patchedGames = callable<[], PatchedGames>("patched_games");
-/** Drops a game on a drive that won't be back from the patched games, so its version can be removed. */
-export const forgetPatched = callable<[directory: string], { status: string; message?: string }>("forget_patched");

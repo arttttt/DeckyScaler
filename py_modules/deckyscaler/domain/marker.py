@@ -35,6 +35,7 @@ def build(
     libraries: tuple[dict, ...] = (),
     library_layer: settings_layers.LibraryLayer | None = None,
     through: str | None = None,
+    launcher: dict | None = None,
 ) -> dict:
     """The marker's details; every patch writes one, a Steam patch also records the game.
 
@@ -50,6 +51,7 @@ def build(
         "original_launch_options": steam_game.original_launch_options if steam_game else "",
         **({"launch_options": steam_game.launch_options} if steam_game else {}),
         **({"through": through} if through else {}),
+        **({"launcher": launcher} if launcher else {}),
         "backed_up_files": backed_up_files,
         "optiscaler_version": optiscaler_version,
         "family": family,
@@ -90,7 +92,10 @@ def started_by_wrapper(current: str | None, details: dict) -> bool:
 def shown_name(details: dict, directory: Path) -> str:
     """What the plugin's pages call a patched directory: the game its patch recorded, else the directory itself (a
     patch by path, or the launch wrapper's, records none)."""
-    return str(details.get("game_name") or directory)
+    launcher = details.get("launcher")
+    routes = launcher.get("routes") if isinstance(launcher, dict) else None
+    first = routes[0] if isinstance(routes, list) and routes else None
+    return str(details.get("game_name") or (isinstance(first, dict) and first.get("name")) or directory)
 
 
 def describes(details: dict, version_id: str, dll_name: str, placed: tuple[library_choice.Placed, ...] = ()) -> bool:

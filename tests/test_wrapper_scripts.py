@@ -126,6 +126,16 @@ def test_launch_mode_patches_then_starts_the_game_with_overrides(wrapper, tmp_pa
     scenario("wrapper_launch_mode", game, [("launch", launched)])
 
 
+def test_store_arguments_reach_the_game_without_being_logged(wrapper, tmp_path):
+    game = make_game_dir(tmp_path / "games" / "Store Game")
+    argument = "-AUTH_PASSWORD=example-exchange-code"
+    for script in ("patch", "unpatch"):
+        result = wrapper.run(script, str(wrapper.tools / "launch-recorder"), str(game / "Game.exe"), argument)
+        assert result["exit_code"] == 0
+        assert f"arg={argument}" in result["game_launched_with"]
+        assert "example-exchange-code" not in (tmp_path / "wrapper.log").read_text()
+
+
 def test_game_shipped_files_across_patch_and_uninstall(wrapper, tmp_path):
     shipped = {
         name: game_file(name)
@@ -168,7 +178,7 @@ def test_a_version_missing_from_the_library_is_an_error_not_a_fallback(wrapper, 
     assert sorted(p.name for p in game.iterdir()) == ["Game.exe"]
 
 
-def test_existing_ini_is_migrated_and_env_overrides_applied(wrapper, tmp_path):
+def test_environment_overrides_leave_the_games_own_ini_untouched(wrapper, tmp_path):
     ini = b"[Upscalers]\nDx12Upscaler=auto\n\n[FrameGen]\nFGType=nukems\n\n[Menu]\nUseHQFont=auto\n"
     game = make_game_dir(tmp_path / "games" / "Ini Game", {"OptiScaler.ini": ini})
 

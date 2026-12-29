@@ -1,6 +1,9 @@
 """The plugin's core and launch scripts in ~/deckyscaler (integration)."""
 
 import shutil
+from pathlib import Path
+
+import pytest
 
 from conftest import REPO_ROOT, run, write
 from deckyscaler.domain import bundle
@@ -22,6 +25,35 @@ def test_refreshing_replaces_the_core_and_scripts_and_leaves_the_rest(tmp_path):
         assert (plugin_home / installed).stat().st_mode & 0o111 == 0o111
     assert (plugin_home / "library" / "versions" / "x" / "entry.json").read_bytes() == b"{}"
     assert sorted(p.name for p in plugin_home.iterdir() if p.name.startswith(".")) == []
+
+
+@pytest.mark.parametrize("restore_fails", [False, True])
+def test_a_failed_script_update_restores_the_whole_release_or_keeps_the_backup(tmp_path, monkeypatch, restore_fails):
+    root = tmp_path / "deckyscaler"
+    write(root / "deckyscaler" / "old.py", b"old core")
+    write(root / "patch", b"old patch")
+    write(root / "unpatch", b"old unpatch")
+    replace = Path.replace
+
+    def fail(source, target):
+        if target == root / "unpatch" and source.parent.name != "old":
+            raise OSError("installation failed")
+        if restore_fails and target == root / "patch" and source.parent.name == "old":
+            raise OSError("restoration failed")
+        return replace(source, target)
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(Path, "replace", fail)
+        with pytest.raises(OSError, match="out of date"):
+            core_install.refresh_core(root, REPO_ROOT / "defaults" / "assets")
+    assert (root / "deckyscaler" / "old.py").read_bytes() == b"old core"
+    assert (root / "unpatch").read_bytes() == b"old unpatch"
+    patch = next(root.glob(".core-*/old/patch")) if restore_fails else root / "patch"
+    assert patch.read_bytes() == b"old patch"
+    core_install.refresh_core(root, REPO_ROOT / "defaults" / "assets")
+    assert (root / "deckyscaler" / "__main__.py").is_file()
+    if restore_fails:
+        assert patch.read_bytes() == b"old patch"
 
 
 def test_the_plugin_brings_its_core_into_home_each_time_it_loads(plugin, home, tmp_path):

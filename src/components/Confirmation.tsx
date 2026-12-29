@@ -1,8 +1,7 @@
 import { ConfirmModal, showModal } from "@decky/ui";
 import { useEffect } from "react";
-
-/** A question a view model asks before an action: its lines, and an alert has only OK. */
-export type ConfirmationView = { title: string; lines: string[]; okLabel: string; cancelLabel?: string; alert?: boolean };
+import type { ConfirmationView } from "../presentation/confirmation";
+import { multiline } from "./MultilineText";
 
 /** Shows the confirmation while there is one; renders nothing in the page itself. */
 export function Confirmation({
@@ -16,13 +15,13 @@ export function Confirmation({
 }) {
   useEffect(() => {
     if (!confirmation) return;
-    showModal(
+    const modal = showModal(
       <ConfirmModal
         strTitle={confirmation.title}
         strDescription={
           <>
-            {confirmation.lines.map((line) => (
-              <div key={line}>{line}</div>
+            {confirmation.lines.map((line, index) => (
+              <div key={index}>{multiline(line)}</div>
             ))}
           </>
         }
@@ -33,6 +32,7 @@ export function Confirmation({
         onCancel={onCancel}
       />
     );
+    return () => modal.Close();
   }, [confirmation]);
   return null;
 }

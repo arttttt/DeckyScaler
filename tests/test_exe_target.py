@@ -48,6 +48,15 @@ def test_running_executable_matches_wine_command_lines_and_prefers_the_longest_p
     assert exe_target.running_executable([short], ["/usr/bin/bash"]) is None
 
 
+def test_only_the_mapped_drive_and_directory_match_a_wine_command():
+    game = ROOT / "Bin/Game.exe"
+    drives = (("d:", ROOT.parent), ("e:", Path("/another")))
+    lines = [r'wine "D:\satisfactory\bin\GAME.EXE" -dx12']
+    assert exe_target.running_executable([game], lines, drives) == game
+    assert exe_target.running_executable([game], lines) is None
+    assert exe_target.running_executable([game], [r"wine E:\Satisfactory\Bin\Game.exe"], drives) is None
+
+
 def test_a_running_executable_decides_the_target_over_scoring():
     running = ROOT / "Launcher/Game.exe"
     shipping = ROOT / "Binaries/Win64/Game-Win64-Shipping.exe"

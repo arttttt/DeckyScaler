@@ -134,7 +134,7 @@ describe("manage dialog", () => {
     const incomplete = { ...LIBRARY, versions: [{ ...LIBRARY.versions[0], incomplete: true }] };
 
     expect(manageView(manageState({ library: incomplete })).rows[0].description).toBe(
-      "Nightly · 312 MB · incomplete: some of its files are gone, download it again",
+      "Nightly · 312 MB · Files missing or changed. Choose Download again.",
     );
   });
 

@@ -51,7 +51,7 @@ def wrapper_patch(home, game) -> None:
     LaunchWrapper(home, {}).patch([str(game / "Game.exe")], "dxgi.dll")
 
 
-def test_a_frame_generation_provider_is_copied_in_selected_and_undone_whole_with_its_logs(plugin, plugin_home, tmp_path):
+def test_a_provider_is_copied_in_selected_and_undone_without_removing_unrecorded_files(plugin, plugin_home, tmp_path):
     anr(plugin_home)
     choose(plugin_home, library_choice.GLOBAL, FG, "anr")
     game = make_game_dir(tmp_path / "games" / "Game")
@@ -67,7 +67,8 @@ def test_a_frame_generation_provider_is_copied_in_selected_and_undone_whole_with
     write(folder / "nr_fg-20261117.log", b"what ANR logged")
 
     assert run(plugin.manual_unpatch_directory(str(game)))["status"] == "success"
-    assert snapshot(game) == before
+    assert (folder / "nr_fg-20261117.log").read_bytes() == b"what ANR logged"
+    assert {p: v for p, v in snapshot(game).items() if v and not p.endswith(".log")} == before
 
 
 def test_dlls_picked_as_the_upscaler_go_beside_optiscaler_and_select_it(plugin, plugin_home, tmp_path):
@@ -261,7 +262,7 @@ def test_a_fresh_ini_gets_no_key_the_previous_libraries_set(plugin, plugin_home,
     assert not (game / "OptiScaler" / "custom").exists() and marker_of(game)["libraries"] == []
 
 
-def test_a_repaired_game_keeps_no_folder_of_the_lost_patchs_libraries(plugin, plugin_home, tmp_path):
+def test_a_repair_keeps_files_the_lost_record_cannot_identify(plugin, plugin_home, tmp_path):
     anr(plugin_home)
     choose(plugin_home, library_choice.GLOBAL, FG, "anr")
     game = make_game_dir(tmp_path / "games" / "Game")
@@ -274,7 +275,9 @@ def test_a_repaired_game_keeps_no_folder_of_the_lost_patchs_libraries(plugin, pl
     assert run(plugin.manual_unpatch_directory(str(game)))["status"] == "success"
 
     after = snapshot(game)
-    assert {path: sha for path, sha in after.items() if path != "OptiScaler.ini"} == before  # no folder of OptiScaler/ left
+    assert after["Game.exe"] == before["Game.exe"]
+    assert (game / "OptiScaler" / "custom" / ANR / "dlssg" / "nr_fg.log").read_bytes() == b"written by the provider"
+    assert not any(path.is_symlink() for path in game.rglob("*"))
 
 
 def test_a_game_recorded_under_the_originals_name_keeps_its_libraries_keys_and_starts_untouched(plugin, plugin_home, home, tmp_path):
@@ -319,8 +322,8 @@ def test_a_folder_behind_a_linked_optiscaler_is_never_the_patchs_to_remove(plugi
     (game / "OptiScaler").symlink_to(shared)
 
     patched = Patcher(home).patch_directory(game, "dxgi.dll", version_id=NIGHTLY)
-    assert patched["status"] == "success"
-    assert marker_of(game)["owned_dirs"] == [] and marker_of(game)["created_dirs"] == []
+    assert patched["status"] == "error"
+    assert not (game / "DECKYSCALER_PATCH").exists()
 
     assert run(plugin.manual_unpatch_directory(str(game)))["status"] == "success"
     assert (shared / "custom" / ANR / "dlssg" / "my-notes.txt").read_bytes() == b"the user's own"

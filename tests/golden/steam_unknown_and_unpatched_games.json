@@ -19,6 +19,7 @@
     "record": null,
     "status": "success",
     "target_dir": null,
+    "version_changed": false,
     "version_incomplete": false
   },
   "unpatch never patched": {

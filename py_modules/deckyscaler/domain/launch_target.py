@@ -8,7 +8,78 @@ elsewhere in the install.
 from __future__ import annotations
 
 import posixpath
-import re
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+from . import epic, heroic, lutris
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A way to launch a game. The folder holding exe owns the patch."""
+
+    source: str
+    instance: str
+    game_id: str
+    name: str
+    install: str
+    exe: str
+    prefix: str = ""
+    variant: str = ""
+    profile: str = ""
+    appid: str = ""
+
+    @property
+    def flatpak(self) -> bool:
+        return "/.var/app/" in self.instance
+
+
+@dataclass(frozen=True)
+class Discovery:
+    candidates: tuple[Candidate, ...] = ()
+    issues: tuple[str, ...] = ()
+    read_instances: tuple[str, ...] = ()
+    """Clients whose library was readable, even if it held no matching games."""
+
+    @classmethod
+    def combine(cls, *results: Discovery) -> Discovery:
+        return cls(
+            tuple(dict.fromkeys(c for result in results for c in result.candidates)),
+            tuple(dict.fromkeys(i for result in results for i in result.issues)),
+            tuple(dict.fromkeys(r for result in results for r in result.read_instances)),
+        )
+
+
+def store_path(path: str) -> bool:
+    path = path.lower().replace("\\", "/").strip("'\"")
+    return "epic games/launcher/" in path + "/" or posixpath.basename(path) in (epic.CLIENT, "epicwebhelper.exe")
+
+
+def launcher_command(args: list[str]) -> bool:
+    """Unresolved launcher commands must never fall back to a Steam or store folder."""
+    for arg in args:
+        path = arg.lower().replace("\\", "/").strip("'\"")
+        name = posixpath.basename(path)
+        if store_path(path) or heroic.native_client(name) or name in ("lutris", lutris.FLATPAK.lower(), heroic.FLATPAK):
+            return True
+        if any(token in path for token in ("lutris:", "heroic:", epic.PROTOCOL, epic.CLIENT)):
+            return True
+    return False
+
+
+def game_executable(install: PurePosixPath, exe: PurePosixPath) -> bool:
+    """Only a game inside its installation can be selected, including after resolving links."""
+    return (
+        install.is_absolute()
+        and install.parent != install
+        and install in exe.parents
+        and ".." not in exe.parts
+        and exe.suffix.lower() == ".exe"
+        and exe.stem.lower() not in ("heroic", "crashreportclient")
+        and not exe.stem.lower().endswith(("launcher", "launcherservice", "bootstrapper"))
+        and not store_path(str(exe))
+    )
+
 
 # (substring identifying the game, launcher path fragment, real binary fragment)
 LAUNCHER_REMAPS = (
@@ -24,8 +95,6 @@ LAUNCHER_REMAPS = (
     ("Satisfactory", "FactoryGameSteam.exe", "Engine/Binaries/Win64/FactoryGameSteam-Win64-Shipping.exe"),
     ("FINAL FANTASY XIV Online", "boot/ffxivboot.exe", "game/ffxiv_dx11.exe"),
 )
-
-LUTRIS_PREFIX = "lutris:rungameid/"
 
 # Unreal Engine games keep the real binary at <root>/<Project>/Binaries/Win64/<Game>.exe.
 UNREAL_BINARY_PATTERN = "*Binaries/Win64/*.exe"
@@ -56,20 +125,4 @@ def game_dir_from_command(args: list[str]) -> str | None:
     for arg in args:
         if arg.endswith(".exe"):
             return dirname(remap_launcher(arg))
-    return None
-
-
-def lutris_game_id(args: list[str]) -> str | None:
-    """The Lutris game id in a `lutris:rungameid/<id>` launch command."""
-    for arg in args:
-        if arg.startswith(LUTRIS_PREFIX):
-            return arg[len(LUTRIS_PREFIX) :]
-    return None
-
-
-def lutris_exe(game_config: str) -> str | None:
-    """The `exe:` entry of a Lutris game's YAML config."""
-    for line in game_config.splitlines():
-        if re.match(r"^\s*exe:", line):
-            return re.sub(r".*exe:\s*", "", line, count=1) or None
     return None

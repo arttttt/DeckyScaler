@@ -6,7 +6,10 @@ import fcntl
 import filecmp
 import hashlib
 import json
+import os
 import shutil
+import tempfile
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -55,17 +58,24 @@ def write_json(path: Path, payload: dict) -> None:
         json.dump(payload, f, indent=2)
 
 
-def staged(path: Path) -> Path:
-    """Where replace_json writes a file before moving it over the old one; a stop in between leaves it there."""
-    return path.with_name(path.name + ".new")
+@contextmanager
+def _replacement(path: Path) -> Iterator[Path]:
+    """Stage beside the original without following a pre-existing file or link."""
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", delete=False) as f:
+        temporary = Path(f.name)
+    try:
+        yield temporary
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def replace_json(path: Path, payload: dict) -> None:
     """Write a JSON file the plugin keeps (settings, indexes, a game's patch marker) in one step: written beside it,
     then moved over it, so an interrupted write leaves the old content rather than half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_json(staged(path), payload)
-    staged(path).replace(path)
+    with _replacement(path) as temporary:
+        write_json(temporary, payload)
 
 
 @contextmanager
@@ -77,6 +87,32 @@ def locked(path: Path) -> Iterator[None]:
     with open(path, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+_held = threading.local()
+
+
+@contextmanager
+def mutation(plugin_home: Path) -> Iterator[None]:
+    """Serialize game and library mutations across plugin workers and wrapper processes.
+
+    Lock the stable directory inode, never a replaceable marker or index. Nested operations
+    on the same thread already hold the lock (a bulk change can itself repatch a game).
+    """
+    plugin_home.mkdir(parents=True, exist_ok=True)
+    key = (os.getpid(), plugin_home.resolve())
+    held = getattr(_held, "homes", set())
+    if key in held:
+        yield
+        return
+    descriptor = os.open(plugin_home, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        _held.homes = held | {key}
+        yield
+    finally:
+        _held.homes = held
+        os.close(descriptor)
 
 
 def read_text(path: Path) -> str:
@@ -100,11 +136,14 @@ def rewrite_text(path: Path, transform: Callable[[str], str]) -> bool:
     Returns whether the file changed.
     """
     # newline="": the text keeps its own line endings both ways (OptiScaler.ini ships with CRLF).
-    with open(path, encoding="utf-8", errors="replace", newline="") as f:
+    if path.is_symlink():
+        raise OSError(f"Cannot edit a linked file: {path}")
+    with open(path, encoding="utf-8", newline="") as f:
         content = f.read()
     updated = transform(content)
     if updated == content:
         return False
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(updated)
+    with _replacement(path) as temporary:
+        temporary.write_text(updated, encoding="utf-8", newline="")
+        shutil.copymode(path, temporary)
     return True

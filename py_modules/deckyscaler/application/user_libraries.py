@@ -7,7 +7,8 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
-from deckyscaler.application.patcher import Patcher
+from deckyscaler.application.patcher import Patcher, mutating
+from deckyscaler.domain.patch_plan import PlanError
 from deckyscaler.domain import library, library_choice, user_libraries
 from deckyscaler.infrastructure import archive, dll_version, files
 from deckyscaler.infrastructure.github_releases import Download, ListReleases, ReleasesUnavailable, Report
@@ -30,6 +31,7 @@ def _refused(reason: str) -> dict:
 class UserLibraries:
     def __init__(self, home: Path, list_releases: ListReleases, download: Download, report: Report):
         self.patcher = Patcher(home)
+        self.plugin_home = self.patcher.plugin_home
         self.store = self.patcher.user_libraries
         self.choices = self.patcher.library_choices
         self.list_releases = list_releases
@@ -145,7 +147,8 @@ class UserLibraries:
                     return _refused(contents)
                 archive.extract_zip(zip_path, contents.files, stage / user_libraries.FILES_DIRNAME, user_libraries.MAX_BYTES)
                 added = user_libraries.downloaded(release, contents, datetime.now(timezone.utc).isoformat())
-                self.store.commit(stage, added)
+                with self.patcher.mutation():
+                    self.store.commit(stage, added)
             except (ReleasesUnavailable, RuntimeError, OSError) as exc:
                 log.error(f"Installing {release.id} failed: {exc}")
                 return _error(f"Installing {release.version} failed: {exc}")
@@ -186,7 +189,8 @@ class UserLibraries:
             added = user_libraries.added(contents, path.name, version, taken, datetime.now(timezone.utc).isoformat())
             if isinstance(added, str):
                 return _refused(added)
-            self.store.commit(stage, added)
+            with self.patcher.mutation():
+                self.store.commit(stage, added)
         except (RuntimeError, OSError) as exc:
             log.error(f"Adding {picked} failed: {exc}")
             return _error(f"Adding {path.name} failed: {exc}")
@@ -205,6 +209,7 @@ class UserLibraries:
             "global": library_id in self.choices.read().global_choice.values(),
         }
 
+    @mutating
     def remove(self, library_id: str) -> dict:
         """Remove a library, or what is left of a damaged one, and every choice of it."""
         if library_id not in self.store.listed():
@@ -218,6 +223,7 @@ class UserLibraries:
 
     # ── choosing ─────────────────────────────────────────────────────────────
 
+    @mutating
     def choose(self, scope: str, slot: str, value: str | None) -> dict:
         """Set a slot for every game (scope "global") or a game's own (its appid): a library, NONE, or None (for a
         game, following the global choice). Patched games get it once it is applied or they are patched again: the
@@ -229,14 +235,18 @@ class UserLibraries:
         installed = self.store.installed()
         if not library_choice.can_choose(slot, value, installed):
             return _error(f"{value} isn't a library for that.")
-        choices = self.choices.change(lambda current: library_choice.with_choice(current, scope, slot, value))
         # The patched games the change reaches that don't have their libraries yet: every game for a global change.
         patched = [
             entry for entry in self.patcher.patched_markers()
             if scope == library_choice.GLOBAL or str(entry[2].get("appid") or "") == scope
         ]
+        if scope != library_choice.GLOBAL:
+            for path, _, details in patched:
+                self.patcher.check_installed(path, details, scope)
+        choices = self.choices.change(lambda current: library_choice.with_choice(current, scope, slot, value))
         return {"status": "success", "to_apply": [name for _, name, _ in self._to_apply(patched, choices, installed)]}
 
+    @mutating
     def apply(self) -> dict:
         """Patch again the games a patch now would give other libraries, with their version and proxy; running ones
         are left alone and named, and so are those on a drive that isn't mounted, whose patch can't be read. A Steam
@@ -244,16 +254,14 @@ class UserLibraries:
         choices, installed = self.choices.read(), self.store.installed()
         applied, skipped, failed = [], [], []
         for path, name, details in self._to_apply(self.patcher.patched_markers(), choices, installed):
-            if self.patcher.is_running(path):
-                skipped.append(name)
-                continue
-            dll_name, version_id = str(details.get("dll_name") or ""), str(details.get("optiscaler_version") or "")
             appid = str(details.get("appid") or "")
-            result = (
-                self.patcher.patch_game(appid, dll_name, None, version_id)
-                if appid
-                else self.patcher.patch_user_directory(str(path), dll_name, version_id)
-            )
+            try:
+                if self.patcher.is_running(path, details.get("launcher")):
+                    skipped.append(name)
+                    continue
+                result = self.patcher.reapply(path, details)
+            except (OSError, PlanError) as exc:
+                result = _error(str(exc))
             if result["status"] == "success":
                 # A Steam game's launch options are Steam's to set: the frontend sets what the patch says.
                 applied.append({"name": name, "appid": appid, "launch_options": result.get("launch_options")})

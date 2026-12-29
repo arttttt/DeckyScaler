@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from deckyscaler.domain import library
 from deckyscaler.domain.patch_plan import Copy, Link, Move, PlanError
 from deckyscaler.domain.patch_record import PatchRecord, Placed
 from deckyscaler.domain.version_placement import (
+    changed_files,
     family_dirs,
+    game_files,
     placed_dirs,
     Request, is_for_the_game, linked_files, lost_files, placed_every_file, plan_patch,
 )
@@ -119,6 +123,16 @@ def test_a_version_has_lost_the_files_a_game_gets_that_are_gone_from_it():
     assert lost_files(unpacked, frozenset({"Licenses/XeSS_LICENSE.txt", "!!.txt"})) == {"OptiScaler.dll", "libxess.dll"}
     assert lost_files(unpacked, frozenset({"OptiScaler.dll", "libxess.dll"})) == frozenset()  # a licence is no loss to a game
     assert lost_files(_installed(None), frozenset({"OptiScaler.dll"})) == frozenset()  # no list to check against
+
+
+def test_only_downloaded_game_files_have_a_trusted_content_baseline():
+    old = _installed(("OptiScaler.dll", "libxess.dll", "Licenses/license.txt"))
+    assert game_files(old) == ("OptiScaler.dll", "libxess.dll")
+    current = {"OptiScaler.dll": "new", "libxess.dll": "same"}
+    assert not changed_files(old, current)
+    verified = replace(old, checksums={**current, "OptiScaler.dll": "old"})
+    assert changed_files(verified, current) == {"OptiScaler.dll"}
+    assert changed_files(verified, {"libxess.dll": None}) == {"libxess.dll"}
 
 
 def test_a_patch_placed_every_file_its_version_links_or_lacks_one_that_came_back():

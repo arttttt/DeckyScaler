@@ -1,14 +1,6 @@
 import type { UnpatchPreview, UnpatchResult } from "../api";
+import type { PreviewStep } from "./confirmation";
 import { BACKEND_DID_NOT_ANSWER } from "./words";
-
-/**
- * The step Unpatch takes after asking the backend: undo the patch record right away, or, for a
- * patch Decky Framegen made, show what a reset changes and wait for the user to confirm.
- */
-export type UnpatchStep =
-  | { kind: "refused"; message: string }
-  | { kind: "now" }
-  | { kind: "confirm"; title: string; lines: string[]; okLabel: string };
 
 const EVIDENCE: Record<"marker" | "backups" | "leftovers", string> = {
   marker: "Decky Framegen patched this game.",
@@ -18,11 +10,13 @@ const EVIDENCE: Record<"marker" | "backups" | "leftovers", string> = {
 
 const listed = (label: string, names: string[]): string[] => (names.length ? [`${label}: ${names.join(", ")}`] : []);
 
-export const unpatchStep = (preview: UnpatchPreview, subject: string): UnpatchStep => {
+export const unpatchStep = (preview: UnpatchPreview, subject: string): PreviewStep => {
   if (preview.status !== "success") return { kind: "refused", message: preview.message };
-  if (preview.mode === "record") return { kind: "now" };
+  if (!preview.confirmation) return { kind: "refused", message: "Missing unpatch preview. Try again." };
+  if (preview.mode === "record") return { kind: "now", token: preview.confirmation };
   return {
     kind: "confirm",
+    token: preview.confirmation,
     title: `Unpatch ${subject}?`,
     lines: [
       EVIDENCE[preview.evidence],

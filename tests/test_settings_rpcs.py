@@ -27,6 +27,22 @@ def test_without_a_version_there_is_nothing_to_set(plugin, home):
     assert run(plugin.global_settings())["status"] == "error"
 
 
+def test_a_conflict_refuses_changes_before_saving_or_resetting_the_game_layer(plugin, plugin_home, home, steam_library):
+    root = steam_library.add_game("1234", "Game")
+    run(plugin.patch_game("1234", "dxgi.dll", "", NIGHTLY))
+    run(plugin.set_setting("1234", "FSR", "Fsr4Model", "0"))
+    store = patcher_module.Patcher(home).settings
+    before = store.game_layer("1234")
+    assert before[("FSR", "Fsr4Model")] == "0"
+    (root / "dxgi.dll").unlink()
+    assert run(plugin.set_setting("1234", "FSR", "Fsr4Model", "1"))["status"] == "error"
+    assert store.game_layer("1234") == before
+    assert run(plugin.reset_game_settings("1234"))["status"] == "error"
+    assert store.game_layer("1234") == before
+    result = run(plugin.set_setting("global", "FSR", "Fsr4Model", "2"))
+    assert result["status"] == "success" and "Game" in result["skipped"][0] and "changed" in result["skipped"][0]
+
+
 def test_a_global_change_reaches_every_patched_game_but_not_a_games_own(plugin, plugin_home, steam_library):
     first = steam_library.add_game("1", "First")
     second = steam_library.add_game("2", "Second")

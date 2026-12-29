@@ -129,7 +129,7 @@ def test_unpatching_an_older_versions_patch_previews_a_reset_and_resets_once_con
     assert unconfirmed["status"] == "error" and "patched by Decky Framegen" in unconfirmed["message"]
     assert snapshot(root) == patched
 
-    result = run(plugin.unpatch_game("700", OURS, True))
+    result = run(plugin.unpatch_game("700", OURS, True, preview["confirmation"]))
 
     assert result["status"] == "success"
     assert result["launch_options"] == "mangohud %command%"
@@ -138,7 +138,7 @@ def test_unpatching_an_older_versions_patch_previews_a_reset_and_resets_once_con
     assert snapshot(other) == other_before
 
 
-def test_a_game_patched_with_a_record_is_unpatched_by_it_even_when_a_reset_is_confirmed(plugin, plugin_home, steam_library):
+def test_reset_cannot_replace_the_recorded_undo_the_user_reviewed(plugin, plugin_home, steam_library):
     # The device report: a v10 patch puts its libxess under OptiScaler/, so the game's own root
     # libxess.dll has no backup — and the old reset deleted it by name.
     from conftest import NIGHTLY
@@ -150,9 +150,10 @@ def test_a_game_patched_with_a_record_is_unpatched_by_it_even_when_a_reset_is_co
     assert run(plugin.patch_game("720", "dxgi.dll", "", NIGHTLY))["status"] == "success"
 
     preview = run(plugin.preview_unpatch_game("720", OURS))
-    result = run(plugin.unpatch_game("720", OURS, True))
+    assert run(plugin.unpatch_game("720", OURS, True, preview["confirmation"]))["status"] == "error"
+    result = run(plugin.unpatch_game("720", OURS, False, preview["confirmation"]))
 
-    assert preview == {"status": "success", "mode": "record", "name": "New Game", "target_dir": str(root)}
+    assert preview["mode"] == "record" and preview["name"] == "New Game" and preview["target_dir"] == str(root)
     assert result["status"] == "success"
     assert snapshot(root) == before
 
@@ -168,7 +169,7 @@ def test_an_older_versions_marker_naming_a_path_that_is_gone_resets_the_director
 
     status = run(plugin.get_game_status("730"))
     preview = run(plugin.preview_unpatch_game("730", OURS))
-    result = run(plugin.unpatch_game("730", OURS, True))
+    result = run(plugin.unpatch_game("730", OURS, True, preview["confirmation"]))
 
     assert status["target_dir"] == str(root)
     assert preview["status"] == "success" and preview["target_dir"] == str(root)
@@ -200,7 +201,8 @@ def test_a_directory_with_an_old_versions_backups_is_reset(plugin, tmp_path):
 
     assert run(plugin.manual_unpatch_directory(str(game)))["status"] == "success"  # unconfirmed: nothing to undo by record
     assert (game / "libxess.dll.b").exists()
-    result = run(plugin.manual_unpatch_directory(str(game), True))
+    preview = run(plugin.preview_unpatch_directory(str(game)))
+    result = run(plugin.manual_unpatch_directory(str(game), True, preview["confirmation"]))
 
     assert result["status"] == "success"
     assert result["evidence"] == stock_reset.BACKUPS
@@ -222,6 +224,25 @@ def test_the_bundle_itself_is_never_reset(plugin, plugin_home, inside):
     assert snapshot(plugin_home) == before
 
 
+@pytest.mark.parametrize("change", ["folder", "backup", "nested", "executable"])
+def test_a_reset_requires_a_current_preview_of_the_installation_and_files(plugin, tmp_path, change):
+    game = make_game_dir(tmp_path / "Game", {
+        "FRAMEGEN_PATCH": OLD_MARKER, "libxess.dll.b": b"original", "D3D12_Optiscaler/d.dll": b"dll",
+    })
+    preview = run(plugin.preview_unpatch_directory(str(game)))
+    assert run(plugin.manual_unpatch_directory(str(game), True))["status"] == "error"
+    if change == "folder":
+        import shutil
+        game.rename(tmp_path / "old")
+        shutil.copytree(tmp_path / "old", game)
+    else:
+        relative = {"backup": "libxess.dll.b", "nested": "D3D12_Optiscaler/d.dll", "executable": "Game.exe"}[change]
+        write(game / relative, b"changed")
+    before = snapshot(game)
+    assert run(plugin.manual_unpatch_directory(str(game), True, preview["confirmation"]))["status"] == "error"
+    assert snapshot(game) == before
+
+
 def test_a_support_file_removed_without_a_backup_is_named_as_maybe_the_games():
     # Games ship XeSS and FidelityFX DLLs themselves; a reset can only remove them by name.
     reset = stock_reset.plan(frozenset({"Game.exe", "FRAMEGEN_PATCH", "dxgi.dll", "libxess.dll"}), frozenset())
@@ -239,7 +260,8 @@ def test_a_reset_that_fails_midway_answers_with_the_error(plugin, tmp_path, monk
 
     monkeypatch.setattr(game_directory, "execute", crash)
 
-    assert run(plugin.manual_unpatch_directory(str(game), True)) == {"status": "error", "message": "device went to sleep"}
+    preview = run(plugin.preview_unpatch_directory(str(game)))
+    assert run(plugin.manual_unpatch_directory(str(game), True, preview["confirmation"])) == {"status": "error", "message": "device went to sleep"}
 
 
 def test_a_reset_tells_the_plugins_options_by_the_proxy_the_originals_marker_names(plugin, steam_library):

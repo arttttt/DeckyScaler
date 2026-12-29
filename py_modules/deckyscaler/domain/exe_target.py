@@ -64,15 +64,24 @@ def score(exe: Path, install_root: Path, game_name: str) -> int:
     return total - len(exe.parts)
 
 
-def running_executable(candidates: list[Path], process_command_lines: list[str]) -> Path | None:
+def running_executable(
+    candidates: list[Path], process_command_lines: list[str], drives: tuple[tuple[str, Path], ...] = (),
+) -> Path | None:
     """The candidate that appears in a running process's command line; the longest path wins."""
-    normalized_candidates = [(exe, normalized_path(str(exe))) for exe in candidates]
+    normalized_candidates = []
+    for exe in candidates:
+        name = normalized_path(str(exe))
+        normalized_candidates.append((exe, name, len(name)))
+        for letter, root in drives:
+            if exe.is_relative_to(root):
+                alias = normalized_path(f"{letter}/{exe.relative_to(root)}")
+                normalized_candidates.append((exe, alias, len(name)))
     matches: list[tuple[int, Path]] = []
     for line in process_command_lines:
         normalized_line = normalized_path(line)
-        for exe, normalized_exe in normalized_candidates:
-            if normalized_exe in normalized_line:
-                matches.append((len(normalized_exe), exe))
+        for exe, name, length in normalized_candidates:
+            if name in normalized_line:
+                matches.append((length, exe))
     if not matches:
         return None
     matches.sort(key=lambda item: item[0], reverse=True)

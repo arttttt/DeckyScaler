@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -114,16 +115,21 @@ UNKNOWN_APP = "unknown"
 _UINT32 = 1 << 32
 
 
-def shortcut_names(shortcuts: dict) -> dict[str, str]:
-    """appid → name of the non-Steam games in a parsed shortcuts.vdf. The file keeps an appid as a signed 32-bit
+def shortcut_entries(shortcuts: dict) -> Iterator[tuple[str, dict]]:
+    """Entries in a parsed shortcuts.vdf. The file keeps an appid as a signed 32-bit
     number; Steam's other files (config.vdf's CompatToolMapping) spell it unsigned, as here."""
     entries = shortcuts.get("shortcuts")
-    names: dict[str, str] = {}
     for entry in entries.values() if isinstance(entries, dict) else []:
-        appid, name = (entry.get("appid"), entry.get("appname")) if isinstance(entry, dict) else (None, None)
-        if isinstance(appid, int) and isinstance(name, str) and name:
-            names[str(appid % _UINT32)] = name
-    return names
+        if isinstance(entry, dict) and isinstance(appid := entry.get("appid"), int):
+            yield str(appid % _UINT32), entry
+
+
+def shortcut_names(shortcuts: dict) -> dict[str, str]:
+    """appid → name of the non-Steam games in a parsed shortcuts.vdf."""
+    return {
+        appid: name for appid, entry in shortcut_entries(shortcuts)
+        if isinstance(name := entry.get("appname"), str) and name
+    }
 
 
 @dataclass(frozen=True)

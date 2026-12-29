@@ -68,20 +68,11 @@ export const lostBackups = (lost: string[]): string =>
 export const proxyTakenBack = (dll: string): string =>
   `The game's own ${dll} is back, after a verify or an update: patch it again.`;
 
+export const CHANGED_VERSION =
+  "Shared OptiScaler files have changed. Open OptiScaler → Manage downloaded… and choose Download again for this version.";
+
 /** What a patched game runs, and whether a later build of its channel is waiting in the library. */
-export const gameVersionLine = (status: {
-  patched?: boolean;
-  optiscaler_version?: string | null;
-  newer_version?: string | null;
-  lacks_version_files?: boolean;
-  version_incomplete?: boolean;
-  by_wrapper?: boolean;
-  changed_files?: string[];
-  lost_backups?: string[];
-  proxy_taken_back?: boolean;
-  earlier_fsr4?: boolean;
-  dll_name?: string | null;
-} | null): string | null => {
+export const gameVersionLine = (status: Partial<GameStatus> | null): string | null => {
   if (!status?.patched) return null;
   const notes = [
     ...(status.by_wrapper ? [WRAPPER_ROUTE] : []),
@@ -90,7 +81,8 @@ export const gameVersionLine = (status: {
     ...(status.earlier_fsr4 ? [EARLIER_FSR4] : []),
     ...(status.changed_files?.length ? ["Some of its files are gone or changed since the patch; patch again to put them back."] : []),
     ...(status.newer_version ? [`${status.newer_version} is in the library; choose it and patch again to update.`] : []),
-    ...(status.version_incomplete ? ["This version is missing files; download it again from the OptiScaler page."] : []),
+    ...(status.version_changed ? [CHANGED_VERSION] :
+      status.version_incomplete ? ["This version is missing files; download it again from the OptiScaler page."] : []),
     ...(status.lacks_version_files ? ["This version has files the patch lacks; patch again to add them."] : []),
   ];
   return [`${status.optiscaler_version ?? "Unknown version"}${notes.length ? "." : ""}`, ...notes].join(" ");
@@ -172,6 +164,7 @@ export type GameStatus = {
   earlier_fsr4?: boolean;
   /** Files a game gets from its version are gone from the version: downloading it again brings them back. */
   version_incomplete?: boolean;
+  version_changed?: boolean;
   fsr4?: Fsr4 | null;
   /** The user's libraries its patch placed. */
   libraries?: PlacedLibrary[];
@@ -215,6 +208,7 @@ export const steamGameView = (s: {
     if (!status.patched) return { text: "Not patched", tone: "neutral" };
     if (status.record === "damaged") return { text: "Patched, but its record is damaged: repair it", tone: "warning" };
     if (status.record === "upstream") return { text: "Patched by Decky Framegen", tone: "warning" };
+    if (status.version_changed) return { text: "OptiScaler files changed", tone: "warning" };
     if (status.earlier_fsr4) return { text: `Patched (${dllLabel}) — patch it again`, tone: "warning" };
     if (otherDll) return { text: `Patched (${dllLabel}) — switch available`, tone: "warning" };
     return { text: `Patched (${dllLabel})`, tone: "good" };
@@ -256,6 +250,12 @@ export const gamePickerView = (
 
 /** A game page's title: the game's name once its status has said it. */
 export const gamePageTitle = (status: GameStatus | null): string => status?.name ?? "Loading…";
+
+/** Steam still names a known game whose drive is absent. Only an unknown app needs launcher discovery. */
+export const gamePageKind = (status: GameStatus | null) => {
+  if (!status) return "loading";
+  return status.status === "success" && status.install_found === false && !status.name ? "shortcut" : "steam";
+};
 
 /** The game the panel shows once the games are listed: the one picked last while it is still installed,
  *  else the first; "" when there are none. */

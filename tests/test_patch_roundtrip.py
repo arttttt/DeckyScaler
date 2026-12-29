@@ -81,6 +81,24 @@ def test_a_repatch_without_the_games_launch_options_keeps_the_stored_ones(plugin
     assert unpatched["launch_options"] == "mangohud %command%"
 
 
+def test_manual_commands_cannot_discard_steam_launch_options(plugin, plugin_home, steam_library):
+    game = steam_library.add_game("1234", "Test Game")
+    patched = asyncio.run(plugin.patch_game("1234", "dxgi.dll", "mangohud %command%", STABLE))
+    before = snapshot(game)
+    assert asyncio.run(plugin.manual_patch_directory(str(game), "dxgi.dll", STABLE))["status"] == "error"
+    assert asyncio.run(plugin.manual_unpatch_directory(str(game)))["status"] == "error"
+    assert snapshot(game) == before
+    assert asyncio.run(plugin.unpatch_game("1234", patched["launch_options"]))["launch_options"] == "mangohud %command%"
+
+
+def test_manual_patch_refuses_the_store_directory(plugin, plugin_home, game_dir):
+    (game_dir / "EPICGamesLauncher.exe").write_bytes(b"store")
+    before = snapshot(game_dir)
+    result = asyncio.run(plugin.manual_patch_directory(str(game_dir), "dxgi.dll", STABLE))
+    assert result["status"] == "error" and "Epic Games Launcher" in result["message"]
+    assert snapshot(game_dir) == before
+
+
 def test_a_repatch_without_the_options_sets_them_when_the_plugins_change(plugin, plugin_home, steam_library):
     steam_library.add_game("1234", "Test Game")
     asyncio.run(plugin.patch_game("1234", "dxgi.dll", "", STABLE))

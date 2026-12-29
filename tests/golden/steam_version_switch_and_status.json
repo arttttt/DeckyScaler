@@ -13,6 +13,7 @@
       "record": null,
       "status": "success",
       "target_dir": null,
+      "version_changed": false,
       "version_incomplete": false
     },
     "step": "status unpatched",
@@ -45,6 +46,9 @@
         ],
         "dll_name": "dxgi.dll",
         "family": "10",
+        "fingerprints": {
+          "OptiScaler.ini": "85a73073d2cedfd32476524a62146e6ee88a19fcda3aa36e1a09355c2b24ea52"
+        },
         "format": 2,
         "game_name": "Version Game",
         "launch_options": "WINEDLLOVERRIDES=dxgi=n,b SteamDeck=0 %command%",
@@ -108,6 +112,7 @@
       "record": "ok",
       "status": "success",
       "target_dir": "<root>/home/.local/share/Steam/steamapps/common/VersionGame",
+      "version_changed": false,
       "version_incomplete": false
     },
     "step": "status nightly",
@@ -123,6 +128,9 @@
         ],
         "dll_name": "dxgi.dll",
         "family": "10",
+        "fingerprints": {
+          "OptiScaler.ini": "85a73073d2cedfd32476524a62146e6ee88a19fcda3aa36e1a09355c2b24ea52"
+        },
         "format": 2,
         "game_name": "Version Game",
         "launch_options": "WINEDLLOVERRIDES=dxgi=n,b SteamDeck=0 %command%",
@@ -191,6 +199,9 @@
         ],
         "dll_name": "dxgi.dll",
         "family": "0.9",
+        "fingerprints": {
+          "OptiScaler.ini": "552e0f5cc267c08248dfcd92ddb8cc7c69e8f019c8ace2511c6667e59378e5b4"
+        },
         "format": 2,
         "game_name": "Version Game",
         "launch_options": "WINEDLLOVERRIDES=dxgi=n,b SteamDeck=0 %command%",
@@ -276,6 +287,7 @@
       "record": "ok",
       "status": "success",
       "target_dir": "<root>/home/.local/share/Steam/steamapps/common/VersionGame",
+      "version_changed": false,
       "version_incomplete": false
     },
     "step": "status stable",
@@ -292,6 +304,9 @@
         ],
         "dll_name": "dxgi.dll",
         "family": "0.9",
+        "fingerprints": {
+          "OptiScaler.ini": "552e0f5cc267c08248dfcd92ddb8cc7c69e8f019c8ace2511c6667e59378e5b4"
+        },
         "format": 2,
         "game_name": "Version Game",
         "launch_options": "WINEDLLOVERRIDES=dxgi=n,b SteamDeck=0 %command%",
