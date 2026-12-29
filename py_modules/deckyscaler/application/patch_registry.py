@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+from collections import deque
+from collections.abc import Iterable
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 
 from deckyscaler.domain import library, marker, patch_record, patch_tracking, version_placement
 from deckyscaler.domain.patch_tracking import Indexed, Observation
-from deckyscaler.infrastructure import drives, game_directory
+from deckyscaler.infrastructure import drives, game_directory, game_locator
 from deckyscaler.infrastructure.library_store import LibraryStore
 from deckyscaler.infrastructure.patch_index import ConflictingMarkers, PatchIndex, read_marker
+
+
+@lru_cache(maxsize=8)
+def _recent(index: Path) -> deque[Path]:
+    """Keep recent manual selections in this process across separate RPC calls, without persisting an index."""
+    return deque(maxlen=256)
 
 
 def _observe(directory: str, entry: Indexed) -> Observation:
@@ -54,6 +63,7 @@ def _row(item: Observation, can_finish: bool) -> dict:
 class PatchRegistry:
     def __init__(self, path: Path):
         self.index = PatchIndex(path)
+        self.versions = LibraryStore(path.parent / "library").items_dir
 
     def _observations(self) -> list[Observation]:
         seen = {}
@@ -85,11 +95,35 @@ class PatchRegistry:
                 found.append((Path(item.directory), item.entry.name, item.details))
         return found, away
 
+    def seen_directories(self, directories: Iterable[Path]) -> None:
+        _recent(self.index.path).extend(directories)
+
+    def _visible_patches(self, known: list[Observation]) -> list[Observation]:
+        """Check reachable client targets for evidence of a dependency without adopting their markers."""
+        found = game_locator.discovery(self.index.path.parent.parent)
+        folders = {Path(game.exe).parent for game in found.candidates}
+        folders.update(_recent(self.index.path).copy())
+        indexed = {item.directory: item for item in known}
+        visible = []
+        for folder in folders:
+            key = str(folder)
+            saved = indexed.get(key)
+            if saved is not None and saved.reason != "different_drive":
+                continue
+            if not folder.is_dir() or folder.resolve() != folder:
+                continue
+            item = _observe(key, Indexed(key))
+            links = self._links(folder) if item.accessible(inspecting=True) else {}
+            if dependency := item.untracked(links, self.versions):
+                visible.append(dependency)
+        return visible
+
     def games_using(self, version_id: str) -> library.Users:
         try:
-            return patch_tracking.users(self._observations(), version_id)
+            known = self._observations()
+            return patch_tracking.users(known + self._visible_patches(known), version_id)
         except OSError:
-            return library.Users(unresolved=("An unreadable patch index",))
+            return library.Users(unresolved=("An inaccessible patch location",))
 
     def check(self, directory: Path, *, inspecting: bool = False) -> None:
         """Check the indexed location before treating any marker there as ours, including during repair."""
@@ -186,8 +220,7 @@ class PatchRegistry:
                     return {"status": "success", "message": "Cleared the interrupted operation. No game files changed."}
                 if item.reason == "missing_marker" and previous is None and (links := self.orphan_links(directory)):
                     _, drive, _, inode = drives.fingerprint(directory)
-                    versions = LibraryStore(self.index.path.parent / "library").items_dir
-                    entries[key] = replace(item.entry, drive=drive, inode=inode).with_links(links, versions)
+                    entries[key] = replace(item.entry, drive=drive, inode=inode).with_links(links, self.versions)
                     return {"status": "success", "message": "Found patch links. Review them before repair.", "links": links}
                 if item.reason or not item.details:
                     raise OSError(f"Cannot verify the patch in {key}.")

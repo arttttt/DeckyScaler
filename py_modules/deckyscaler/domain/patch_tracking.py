@@ -111,6 +111,14 @@ class Observation:
              and self.entry.drive == other.drive and self.entry.inode == other.inode)
         )
 
+    def untracked(self, links: dict[str, str], versions: PurePosixPath) -> Observation | None:
+        """A launch target alone proves nothing. A readable marker or surviving links protect their versions."""
+        if self.reason == "missing_marker" and not links:
+            return None
+        if not self.accessible(inspecting=True):
+            return self
+        return Observation(self.directory, self.entry.with_links(links, versions), "untracked")
+
 
 def users(observations: list[Observation], version: str) -> library.Users:
     patched, away, unresolved = [], [], []

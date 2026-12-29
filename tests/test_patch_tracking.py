@@ -77,6 +77,17 @@ def test_dependencies_inferred_from_orphan_links_never_escape_the_version_direct
     assert known.with_links(links, Path("/versions")).versions == ("new", "old")
 
 
+def test_an_unindexed_launch_target_needs_evidence_of_a_dependency():
+    versions = Path("/versions")
+    target = Observation("/game", Indexed("Game"), "missing_marker")
+    assert target.untracked({}, versions) is None
+    links = {"proxy": "/versions/new/files/a"}
+    assert target.untracked(links, versions).versions == ("new",)
+    copied = Observation("/game", Indexed("Game", versions=("old",)))
+    assert copied.untracked(links, versions).versions == ("new", "old")
+    assert copied.untracked({}, versions).reason == "untracked"
+
+
 def test_only_the_planned_replacement_or_the_same_record_can_be_read_back():
     old = Indexed("Game", versions=("A",), patched_at="old").starting("B", "new")
     assert old.accepts(old)
