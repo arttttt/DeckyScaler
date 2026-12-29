@@ -44,6 +44,10 @@ def test_installed_versions_stay_listed_even_when_upstream_no_longer_publishes_t
     [
         ("a", {"a", "b"}, library.Users(), None),
         ("a", {"a"}, library.Users(), None),  # the last version goes too
+        (
+            "a", {"a"}, library.Users(unresolved=("Game",)),
+            "Game may still use a. Check the patch on the Games page before removing this version.",
+        ),
         ("c", {"a"}, library.Users(), "c is not in the library."),
         ("a", {"a", "b"}, library.Users(("Game",)), "Game is patched with a. Unpatch them first."),
         ("a", {"a", "b"}, library.Users(("Game", "Other")), "Game, Other are patched with a. Unpatch them first."),

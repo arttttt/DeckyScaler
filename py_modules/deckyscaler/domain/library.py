@@ -334,6 +334,7 @@ class Users:
 
     patched: tuple[str, ...] = ()
     away: tuple[str, ...] = ()
+    unresolved: tuple[str, ...] = ()
 
 
 def _are(names: tuple[str, ...]) -> str:
@@ -347,6 +348,11 @@ def removal_refused(version_id: str, listed: set[str], users: Users) -> str | No
         return f"{version_id} is not in the library."
     if users.patched:
         return f"{_are(users.patched)} patched with {version_id}. Unpatch them first."
+    if users.unresolved:
+        return (
+            f"{', '.join(users.unresolved)} may still use {version_id}. "
+            "Check the patch on the Games page before removing this version."
+        )
     if users.away:
         them = "it" if len(users.away) == 1 else "them"
         return (
