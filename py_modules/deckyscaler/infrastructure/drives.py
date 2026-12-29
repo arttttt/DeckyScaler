@@ -63,17 +63,30 @@ def _identity(source: str | None) -> str | None:
     return next((link.name for link in BY_UUID.iterdir() if link.resolve() == device), None)
 
 
+def volume(path: Path) -> tuple[bool, bool, str | None]:
+    """Whether the path is removable, mounted, and which filesystem it belongs to, before opening game files."""
+    removable, mount, source = _drive(path)
+    return removable, not removable or mount is not None, _identity(source)
+
+
 def identity(path: Path) -> str | None:
     """The identity of the removable drive a path is on, kept with what the plugin patched there; None for a path that
     isn't on one, whose drive isn't mounted, or whose filesystem has no UUID."""
-    _, _, source = _drive(path)
-    return _identity(source)
+    return volume(path)[2]
+
+
+def fingerprint(directory: Path) -> tuple[str, str | None, int, int]:
+    """An observation valid for one operation. Device numbers can change across remounts."""
+    path = directory.resolve(strict=True)
+    removable, mounted, drive = volume(path)
+    if not mounted or (removable and drive is None):
+        raise OSError(f"Cannot identify the drive holding {directory}. Reconnect it and select the game again.")
+    stat = path.stat()
+    return str(path), drive, stat.st_dev, stat.st_ino
 
 
 def on_unmounted_drive(path: Path, drive: str | None = None) -> bool:
     """Whether a path is on a removable drive that isn't mounted now: none is where the path is, or another one is
     (`drive`, the identity kept when the path was patched there, isn't the mounted one's)."""
-    removable, mount, source = _drive(path)
-    if not removable:
-        return False
-    return mount is None or (drive is not None and _identity(source) != drive)
+    removable, mounted, current = volume(path)
+    return removable and (not mounted or (drive is not None and current != drive))
