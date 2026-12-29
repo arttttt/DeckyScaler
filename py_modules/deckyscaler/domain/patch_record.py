@@ -247,6 +247,17 @@ def placed_by(patch: PatchRecord | None, path: str) -> bool:
     return patch is not None and any(item.path == path for item in patch.placed)
 
 
+def check_owner(details: dict, appid: str | None, launcher: dict | None) -> None:
+    """A manual or wrapper command cannot silently discard Steam's launch options."""
+    steam = str(details.get("appid") or "")
+    if steam and steam != appid:
+        raise PlanError(f"This patch belongs to Steam game {steam}. Manage it from the Steam game page.")
+    if ("launcher" in details) != (launcher is not None) and details:
+        raise PlanError("This folder already has a patch. Manage it where it was installed.")
+    if launcher is not None and (appid or steam or details.get("through")):
+        raise PlanError("Check which launcher owns this patch before continuing.")
+
+
 def editable_ini(patch: PatchRecord | None, complete: bool, current: dict[str, str | None]) -> bool:
     """A missing backup may mean the INI is still (or already again) the user's original."""
     content = current.get(INI_FILENAME)

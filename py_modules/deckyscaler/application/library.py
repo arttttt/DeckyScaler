@@ -9,7 +9,7 @@ from pathlib import Path
 
 from deckyscaler.domain import library
 from deckyscaler.infrastructure import archive, processes
-from deckyscaler.infrastructure.files import files_under, sha256
+from deckyscaler.infrastructure.files import files_under, mutation, sha256
 from deckyscaler.infrastructure.github_releases import Download, ListReleases, ReleasesUnavailable, Report
 from deckyscaler.infrastructure.library_store import LibraryStore
 
@@ -37,6 +37,7 @@ class Library:
         refresh_core: Callable[[], None],
         games_using: Callable[[str], library.Users] = lambda _version_id: library.Users(),
     ):
+        self.plugin_home = plugin_home
         self.store = LibraryStore(plugin_home / "library")
         self.seven_zip = seven_zip
         self.list_releases = list_releases
@@ -55,13 +56,15 @@ class Library:
         short: the old copy comes back when no new one took its place. An unpacker that outlived the plugin's stop
         is given a while to end first, or it would write on after the clear; an install going on is left alone."""
         processes.wait_while_running(str(self.store.partial_dir), UNPACKER_GRACE)
-        self.store.clear_when_idle()
+        with mutation(self.plugin_home):
+            self.store.clear_when_idle()
 
     def keep_file_lists(self) -> None:
         """Give each version installed before the library kept file lists the list of what it holds now."""
-        for entry in self.store.installed():
-            if library.lacks_file_list(entry):
-                self.store.rewrite_entry(library.with_file_list(entry, self.store.files_of(entry.id)))
+        with mutation(self.plugin_home):
+            for entry in self.store.installed():
+                if library.lacks_file_list(entry):
+                    self.store.rewrite_entry(library.with_file_list(entry, self.store.files_of(entry.id)))
 
     def installed(self) -> dict:
         """The versions games can be patched with, newest first; what is left of the damaged ones, to remove; and
@@ -149,9 +152,10 @@ class Library:
                     return _error(f"The {version_id} archive lacks {', '.join(sorted(missing))}; not added.")
                 installed = library.entry(version, datetime.now(timezone.utc).isoformat(), unpacked)
                 installed = self.store.verified_entry(stage, installed)
-                if replacing and version_id not in self.store.listed():
-                    return _error(f"{version_id} was removed while it downloaded again: download it to add it back.")
-                (self.store.replace if replacing else self.store.commit)(stage, installed)
+                with mutation(self.plugin_home):
+                    if replacing and version_id not in self.store.listed():
+                        return _error(f"{version_id} was removed while it downloaded again: download it to add it back.")
+                    (self.store.replace if replacing else self.store.commit)(stage, installed)
             except (ReleasesUnavailable, RuntimeError, OSError) as exc:
                 log.error(f"Installing {version_id} failed: {exc}")
                 return _error(f"Installing {version_id} failed: {exc}")
@@ -174,11 +178,12 @@ class Library:
         return {"status": "success", "refused": self._removal_refused(version_id)}
 
     def remove(self, version_id: str) -> dict:
-        refused = self._removal_refused(version_id)
-        if refused:
-            return _error(refused)
         try:
-            self.store.remove(version_id)
+            with mutation(self.plugin_home):
+                refused = self._removal_refused(version_id)
+                if refused:
+                    return _error(refused)
+                self.store.remove(version_id)
         except OSError as exc:
             return _error(f"Removing {version_id} failed: {exc}")
         return {"status": "success", "message": f"{version_id} is removed."}

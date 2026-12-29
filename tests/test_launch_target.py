@@ -254,7 +254,7 @@ def test_cli_reset_ini_replaces_the_games_ini(plugin_home, home, tmp_path):
     kept = (game / "OptiScaler.ini").read_text()
     run_cli(home, "patch", "--reset-ini", "--", str(game / "Game.exe"))  # keeps the version the game is patched with
 
-    assert kept.startswith("[Mine]\nKeep=1\n")  # the game's own, with the global settings added
+    assert kept == "[Mine]\nKeep=1\n"
     # The game's own ini is backed up, and the version's, with the global settings, takes its place.
     assert (game / "OptiScaler.ini.b").read_text().startswith("[Mine]\nKeep=1\n")
     assert "FGInput=nukems" in (game / "OptiScaler.ini").read_text()
@@ -264,7 +264,10 @@ def test_cli_reset_ini_replaces_the_games_ini(plugin_home, home, tmp_path):
 def test_the_wrapper_applies_settings_from_environment_variables_on_every_patch(plugin_home, home, tmp_path):
     from deckyscaler.application.launch_wrapper import LaunchWrapper
 
-    game = make_game_dir(tmp_path / "games" / "Env Game", {"OptiScaler.ini": b"[Upscalers]\r\nDx12Upscaler=auto\r\n"})
+    game = make_game_dir(tmp_path / "games" / "Env Game")
+    (plugin_home / "library" / "versions" / STABLE / "files" / "OptiScaler.ini").write_bytes(
+        b"[Upscalers]\r\nDx12Upscaler=auto\r\n"
+    )
 
     LaunchWrapper(home, {"Dx12Upscaler": r"C:\Games\x", "PATH": "/usr/bin"}).patch([str(game / "Game.exe")], "dxgi.dll", STABLE)
     first = (game / "OptiScaler.ini").read_bytes()
@@ -273,6 +276,23 @@ def test_the_wrapper_applies_settings_from_environment_variables_on_every_patch(
     assert first.startswith(b"[Upscalers]\r\nDx12Upscaler=C:\\Games\\x\r\n")  # verbatim, line endings kept
     assert first.count(b"\n") == first.count(b"\r\n")
     assert (game / "OptiScaler.ini").read_bytes().startswith(b"[Upscalers]\r\nDx12Upscaler=fsr31\r\n")
+
+
+def test_wrapper_ignores_its_own_launch_chain_but_refuses_a_second_instance(plugin_home, home, steam_library, monkeypatch):
+    from deckyscaler.infrastructure import processes
+
+    game = steam_library.add_game("1234", "Wrapped")
+    exe = str(game / "Game.exe")
+    wrapper = LaunchWrapper(home, {"SteamAppId": "1234"})
+    lines = [f"{os.getpid()} 51 python -m deckyscaler patch -- {exe}", f"51 50 bash patch {exe}", f"50 1 steam {exe}"]
+    monkeypatch.setattr(processes.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, "\n".join(lines)))
+    wrapper.patch([exe], "dxgi.dll")
+    lines.append(f"75 51 wine {exe}")
+    with pytest.raises(WrapperError, match="Close the game"):
+        wrapper.unpatch([exe])
+    lines.pop()
+    wrapper.unpatch([exe])
+    assert not (game / "DECKYSCALER_PATCH").exists()
 
 
 def test_the_wrapper_leaves_a_game_already_patched_the_same_way_untouched(plugin_home, home, tmp_path):

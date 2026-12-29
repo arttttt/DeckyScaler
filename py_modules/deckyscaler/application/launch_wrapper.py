@@ -8,10 +8,11 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from deckyscaler.application.patcher import Patcher
-from deckyscaler.domain import ini, launch_target, marker
+from deckyscaler.domain import ini, launch_target, marker, patch_record
 from deckyscaler.domain.patch_plan import INI_FILENAME
 from deckyscaler.infrastructure import game_directory, game_locator
 from deckyscaler.infrastructure.launcher_files import store_directory
+from deckyscaler.infrastructure.patch_index import read_marker
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +25,7 @@ class LaunchWrapper:
     def __init__(self, home: Path, environ: Mapping[str, str]):
         self.home = home
         self.environ = environ
-        self.patcher = Patcher(home)
+        self.patcher = Patcher(home, launching=True)
 
     def locate(self, command: list[str]) -> Path:
         """The directory to patch for a launch command, checked to exist and be writable."""
@@ -50,6 +51,10 @@ class LaunchWrapper:
     def patch(
         self, command: list[str], dll_name: str, version_id: str = "", reset_ini: bool = False
     ) -> Path:
+        with self.patcher.mutation():
+            return self._patch(command, dll_name, version_id, reset_ini)
+
+    def _patch(self, command: list[str], dll_name: str, version_id: str, reset_ini: bool) -> Path:
         directory = self.locate(command)
         appid = self.environ.get("SteamAppId") or None
         # Run on every launch: a game already patched this way starts at once, untouched.
@@ -67,17 +72,21 @@ class LaunchWrapper:
         if result["status"] != "success":
             raise WrapperError(result["message"])
         # OptiScaler settings given as environment variables override the game's ini on every launch.
-        environ = dict(self.environ)
-        game_directory.edit_ini(
-            directory / INI_FILENAME,
-            lambda text: ini.set_values(text, ini.env_overrides(text, environ)),
-            "settings from environment variables",
-        )
+        details = read_marker(directory) or {}
+        recorded = patch_record.parse(details)
+        if recorded and patch_record.editable_ini(recorded, details.get("complete", True), game_directory.current_state(directory, recorded)):
+            environ = dict(self.environ)
+            game_directory.edit_ini(
+                directory / INI_FILENAME,
+                lambda text: ini.set_values(text, ini.env_overrides(text, environ)),
+                "settings from environment variables",
+            )
         return directory
 
     def unpatch(self, command: list[str]) -> Path:
-        directory = self.locate(command)
-        result = self.patcher.unpatch_directory(directory)
+        with self.patcher.mutation():
+            directory = self.locate(command)
+            result = self.patcher.unpatch_directory(directory, appid=self.environ.get("SteamAppId"))
         if result["status"] != "success":
             raise WrapperError(result["message"])
         return directory

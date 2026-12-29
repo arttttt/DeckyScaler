@@ -10,6 +10,7 @@ import logging
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
 
 from deckyscaler.domain import (
@@ -19,6 +20,8 @@ from deckyscaler.domain import (
     ini,
     ini_schema,
     launch_options,
+    launcher_recovery,
+    launcher_routes,
     library,
     library_choice,
     library_placement,
@@ -30,8 +33,10 @@ from deckyscaler.domain import (
     version_placement,
 )
 from deckyscaler.domain import patch_plan as plan
+from deckyscaler.application.launcher_games import check_launcher
 from deckyscaler.application.patch_registry import PatchRegistry
-from deckyscaler.infrastructure import dll_version, files, game_directory, gpu, pe_file, processes
+from deckyscaler.infrastructure import dll_version, drives, files, game_directory, gpu, pe_file, processes
+from deckyscaler.infrastructure.launcher_files import store_directory
 from deckyscaler.infrastructure.library_store import LibraryStore
 from deckyscaler.infrastructure.patch_index import has_duplicate, read_marker
 from deckyscaler.infrastructure.settings_store import SettingsStore
@@ -132,9 +137,22 @@ class PreparedPatch:
     current: bool
 
 
+def mutating(method):
+    """Hold the same lock from target selection through the last write and return failures to the caller."""
+    @wraps(method)
+    def run(self, *args, **kwargs):
+        try:
+            with files.mutation(self.plugin_home):
+                return method(self, *args, **kwargs)
+        except (OSError, plan.PlanError) as exc:
+            return _error(str(exc))
+    return run
+
+
 class Patcher:
-    def __init__(self, home: Path):
+    def __init__(self, home: Path, *, launching: bool = False):
         self.home = home
+        self.launching = launching
         self.plugin_home = home / bundle.HOME_DIRNAME
         self.library = LibraryStore(self.plugin_home / "library")
         self.settings = SettingsStore(self.plugin_home / "settings")
@@ -143,6 +161,9 @@ class Patcher:
         self.library_choices = LibraryChoicesStore(self.plugin_home / "settings" / "libraries.json")
 
     # ── directories ──────────────────────────────────────────────────────────
+
+    def mutation(self):
+        return files.mutation(self.plugin_home)
 
     def resolve_directory(self, directory: str) -> Path:
         """A user-supplied directory, checked to exist and be writable."""
@@ -155,16 +176,24 @@ class Patcher:
             raise PermissionError(f"Insufficient permissions for {directory}")
         return target
 
-    def _read_patch(self, directory: Path, launcher: dict | None) -> tuple[Path, dict]:
+    def _check_directory(self, directory: Path, *, checked_running: bool = False) -> None:
         if self._is_bundle(directory):
             raise plan.PlanError(BUNDLE_IS_NOT_A_GAME)
         self.patches.check(directory)
+        if store_directory(directory.resolve(strict=True)):
+            raise plan.PlanError("Choose the game folder instead of the Epic Games Launcher folder.")
+        if not checked_running and self.is_running(directory):
+            raise plan.PlanError("Close the game before changing its patch.")
+
+    def _read_patch(
+        self, directory: Path, launcher: dict | None, appid: str | None, *, checked_running: bool = False,
+    ) -> tuple[Path, dict]:
+        self._check_directory(directory, checked_running=checked_running)
         path = _marker_of(directory)
         details = read_marker(directory) or {}
         if _patched_by_upstream(directory):
             raise plan.PlanError(PATCHED_BY_DECKY_FRAMEGEN)
-        if ("launcher" in details and launcher is None) or (launcher is not None and path.exists() and "launcher" not in details):
-            raise plan.PlanError("This folder already has a patch. Manage it where it was installed.")
+        patch_record.check_owner(details, appid, launcher)
         if "format" in details and patch_record.parse(details) is None:
             raise plan.PlanError("The patch record is invalid or from an unsupported version. Check it before continuing.")
         return path, details
@@ -184,7 +213,8 @@ class Patcher:
         launcher: dict | None = None,
     ) -> PreparedPatch:
         """Plan against the directory that would remain after undoing the old patch, without changing it."""
-        recorded_in, previous_details = self._read_patch(directory, launcher)
+        settings_appid = steam_game.appid if steam_game else settings_appid
+        recorded_in, previous_details = self._read_patch(directory, launcher, settings_appid, checked_running=steam_game is not None)
         previous = patch_record.parse(previous_details)
         installed = self.library.installed()
         if version_id:
@@ -195,9 +225,10 @@ class Patcher:
             entry = library.version_to_patch_with(installed, previous_details.get("optiscaler_version"))
             if entry is None:
                 raise plan.PlanError(NO_VERSION)
+        if self.library.changed_files(entry):
+            raise plan.PlanError(f"OptiScaler {entry.id} has changed. Download it again before patching.")
         family = library.FAMILIES[entry.family]
         source = self.library.version_dir(entry.id) / library.FILES_DIRNAME
-        settings_appid = steam_game.appid if steam_game else settings_appid
         had = library_choice.recorded_picks(previous_details.get("libraries")) if recorded_in.exists() else None
         to_place = self._libraries_to_place(settings_appid, had if keep_libraries else None, family)
         placement = self.placement(to_place, family)
@@ -272,6 +303,7 @@ class Patcher:
             entry.id, entry.version, source, previous_details, details, record, undo, operations, carried, settings_appid, current,
         )
 
+    @mutating
     def patch_directory(
         self, directory: Path, dll_name: str, *, version_id: str | None = None, reset_ini: bool = False,
         steam_game: marker.SteamGame | None = None, through: str | None = None, unless_current: bool = False,
@@ -325,6 +357,40 @@ class Patcher:
             released = library_placement.released(before, marker.library_layer(details))
             self.apply_settings(directory, prepared.source, prepared.settings_appid, released)
         return result
+
+    def check_installed(self, directory: Path, details: dict, appid: str | None) -> None:
+        """Validate a saved patch for a settings or library change without changing its owner or location."""
+        _, current = self._read_patch(directory, details.get("launcher"), appid)
+        if details != current or patch_record.state(current) != patch_record.OK:
+            raise plan.PlanError("Check the patch record before changing this game.")
+        check_launcher(self.home, directory, current)
+        if appid:
+            game = steam_library.find_game(self.home, appid)
+            if game is None or not directory.resolve().is_relative_to(game.install_path.resolve()):
+                raise plan.PlanError("The Steam game has moved. Check the game folder.")
+            if self._is_running(game):
+                raise plan.PlanError("Close the game before changing its patch.")
+        recorded = patch_record.parse(current)
+        now = game_directory.current_state(directory, recorded)
+        patch_record.plan_unpatch(recorded, now)
+        changed = patch_record.changed(recorded, game_directory.placed_kinds(directory, recorded))
+        if changed or not patch_record.intact(recorded, now) or patch_record.unrestorable(recorded, now):
+            raise plan.PlanError("Patch files or backups have changed. Check the game folder.")
+        entry = next((e for e in self.library.installed() if e.id == current.get("optiscaler_version")), None)
+        if entry is None or self.library.incomplete(entry):
+            raise plan.PlanError("Check the installed OptiScaler version and download it again.")
+
+    def reapply(self, directory: Path, details: dict) -> dict:
+        """Apply library choices at the recorded location. Steam's launch options stay untouched."""
+        appid = str(details.get("appid") or "") or None
+        self.check_installed(directory, details, appid)
+        steam_game = marker.SteamGame(
+            appid, details.get("game_name", ""), details.get("original_launch_options", ""), details.get("launch_options", ""),
+        ) if appid else None
+        return self.patch_directory(
+            directory, details["dll_name"], version_id=details["optiscaler_version"], steam_game=steam_game,
+            through=details.get("through"), launcher=details.get("launcher"),
+        )
 
     def apply_settings(
         self, directory: Path, source: Path, appid: str | None, released: frozenset[settings_layers.Key] = frozenset()
@@ -393,12 +459,12 @@ class Patcher:
         """Whether `directory` is ~/deckyscaler or inside it: never a game, never to be unpatched or reset."""
         return directory.resolve().is_relative_to(self.plugin_home.resolve())
 
-    def prepare_unpatch(self, directory: Path, *, launcher: dict | None = None) -> tuple:
+    def prepare_unpatch(self, directory: Path, *, launcher: dict | None = None, appid: str | None = None) -> tuple:
         """Check the whole undo before any file is removed."""
-        return self._undo(directory, launcher)[0]
+        return self._undo(directory, launcher, appid)[0]
 
-    def _undo(self, directory: Path, launcher: dict | None) -> tuple[tuple, list[str]]:
-        path, details = self._read_patch(directory, launcher)
+    def _undo(self, directory: Path, launcher: dict | None, appid: str | None) -> tuple[tuple, list[str]]:
+        path, details = self._read_patch(directory, launcher, appid)
         if not path.exists():
             return (), []
         recorded = patch_record.parse(details)
@@ -412,10 +478,11 @@ class Patcher:
             operations = (plan.DeleteFile(bundle.UPSTREAM_MARKER_FILENAME), *operations)
         return operations, list(patch_record.unrestorable(recorded, current))
 
-    def unpatch_directory(self, directory: Path, *, launcher: dict | None = None) -> dict:
+    @mutating
+    def unpatch_directory(self, directory: Path, *, launcher: dict | None = None, appid: str | None = None) -> dict:
         """The marker goes last so that a stopped restore can be safely retried."""
         try:
-            operations, lost = self._undo(directory, launcher)
+            operations, lost = self._undo(directory, launcher, appid)
             if not operations:
                 return {"status": "success", "message": f"No DeckyScaler patch found in {directory}"}
             self.patches.begin_unpatch(directory)
@@ -469,12 +536,13 @@ class Patcher:
         version = str(details.get("optiscaler_version") or "")
         entry, recorded = next((e for e in installed if e.id == version), None), patch_record.parse(details)
         if entry is None or recorded is None:
-            return {"lacks_version_files": False, "version_incomplete": False}
+            return {"lacks_version_files": False, "version_incomplete": False, "version_changed": False}
         if version not in seen:
             seen[version] = self.library.files_of(version)
         return {
             "lacks_version_files": not version_placement.placed_every_file(recorded, seen[version]),
             "version_incomplete": bool(version_placement.lost_files(entry, seen[version])),
+            "version_changed": bool(self.library.changed_files(entry)),
         }
 
     def patched_games(self) -> dict:
@@ -507,15 +575,17 @@ class Patcher:
         return {
             "status": "success",
             "games": sorted(games, key=lambda game: game["name"].lower()),
-            "away": [{**row, "launcher": bool(row.get("launcher"))} for row in self.patches.unavailable()],
+            "away": [
+                {**row, "launcher": bool(row.get("launcher")),
+                 "message": launcher_recovery.availability(row["reason"], row["forgettable"])[1]}
+                for row in self.patches.unavailable()
+            ],
         }
-
-    def forget(self, directory: str) -> dict:
-        return self.patches.forget(directory)
 
     def games_using(self, version_id: str) -> library.Users:
         return self.patches.games_using(version_id)
 
+    @mutating
     def patch_user_directory(
         self, directory: str, dll_name: str, version_id: str | None = None
     ) -> dict:
@@ -526,7 +596,8 @@ class Patcher:
             return _error(str(exc))
         return self.patch_directory(target, dll_name, version_id=version_id)
 
-    def unpatch_user_directory(self, directory: str, confirmed_reset: bool = False) -> dict:
+    @mutating
+    def unpatch_user_directory(self, directory: str, confirmed_reset: bool = False, confirmation: str | None = None) -> dict:
         """Unpatch a directory the user picked: by its record, or — for a Decky Framegen version's
         patch, once the user confirmed what the preview showed — by resetting it."""
         try:
@@ -534,7 +605,10 @@ class Patcher:
         except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
             log.error(f"Manual unpatch validation failed: {exc}")
             return _error(str(exc))
-        if confirmed_reset and self._unpatch_mode(_marker_of(target)) == RESET:
+        self._check_directory(target)
+        if confirmation is not None or confirmed_reset:
+            self._confirm(self.preview_unpatch_directory(directory), confirmed_reset, confirmation)
+        if confirmed_reset:
             return self._reset_directory(target)
         by_wrapper = marker.through_wrapper(files.read_json(_marker_of(target)))
         # Decky Framegen's marker is refused there: its patch needs the confirmed reset.
@@ -546,16 +620,35 @@ class Patcher:
     def preview_unpatch_directory(self, directory: str) -> dict:
         try:
             target = self.resolve_directory(directory)
-            mode = self._unpatch_mode(_marker_of(target))
-            if mode == RECORD:
-                return {"status": "success", "mode": RECORD, "target_dir": str(target)}
-            if mode == REPAIR:
-                return _error(DAMAGED_RECORD)
-            preview, _ = self._reset_plan(target, None, None)
-            return {**preview, "mode": RESET} if preview["status"] == "success" else preview
+            self._check_directory(target)
+            return self._preview(target, _marker_of(target), None, None)
         except Exception as exc:
             log.error(f"[DeckyScaler] preview_unpatch_directory failed for {directory}: {exc}")
             return _error(str(exc))
+
+    def _preview(self, target: Path, path: Path | None, appid: str | None, options: str | None) -> dict:
+        mode = self._unpatch_mode(path)
+        if mode == REPAIR:
+            return _error(DAMAGED_RECORD)
+        if mode == RECORD:
+            operations = self.prepare_unpatch(target, appid=appid)
+            preview = {"status": "success", "target_dir": str(target)}
+        else:
+            preview, operations = self._reset_plan(target, path if appid else None, options)
+            if preview["status"] != "success":
+                return preview
+        token = launcher_routes.fingerprint(
+            appid, options, mode, preview, drives.fingerprint(target), game_directory.executable_state(target),
+            game_directory.operation_state(target, operations),
+        )
+        return {**preview, "mode": mode, "confirmation": token}
+
+    @staticmethod
+    def _confirm(preview: dict, reset: bool, token: str | None) -> None:
+        if preview["status"] != "success":
+            raise plan.PlanError(preview["message"])
+        if not token or token != preview["confirmation"] or reset != (preview["mode"] == RESET):
+            raise plan.PlanError("The patch or game folder has changed. Review it again before continuing.")
 
     @staticmethod
     def _unpatch_mode(marker_path: Path | None) -> str:
@@ -593,16 +686,16 @@ class Patcher:
             return _error(str(exc))
         return {"status": "success", "games": games}
 
-    @staticmethod
-    def is_running(directory: Path) -> bool:
+    def is_running(self, directory: Path) -> bool:
         """Whether a game in `directory` runs: one of its executables is in a process's command line."""
-        executables = [exe for exe in directory.glob("*.exe") if exe.is_file()]
-        return bool(executables) and exe_target.running_executable(executables, processes.command_lines()) is not None
+        executables = [exe for exe in directory.iterdir() if exe.suffix.lower() == ".exe" and exe.is_file()]
+        return self._running_executable(executables) is not None
 
     def _running_executable(self, candidates: list[Path]) -> Path | None:
         if not candidates:
             return None
-        return exe_target.running_executable(candidates, processes.command_lines())
+        lines = processes.command_lines(launching=True) if self.launching else processes.command_lines()
+        return exe_target.running_executable(candidates, lines)
 
     def _is_running(self, game: steam_library.InstalledGame) -> bool:
         return self._running_executable(steam_library.executables(game.install_path)) is not None
@@ -657,6 +750,7 @@ class Patcher:
             "newer_version": None,
             "lacks_version_files": False,
             "version_incomplete": False,
+            "version_changed": False,
             "fsr4": None,
             "record": None,
         }
@@ -708,6 +802,7 @@ class Patcher:
             "message": message,
         }
 
+    @mutating
     def patch_game(
         self, appid: str, dll_name: str, current_launch_options: str | None, version_id: str | None = None
     ) -> dict:
@@ -753,7 +848,7 @@ class Patcher:
         )
         if existing_marker and existing_marker.parent != target_dir:
             # Validate the new location and version before undoing the old installation.
-            moved = self.unpatch_directory(existing_marker.parent)
+            moved = self.unpatch_directory(existing_marker.parent, appid=str(appid))
             if moved["status"] != "success":
                 return moved
         result = self.apply_patch(target_dir, prepared)
@@ -779,11 +874,16 @@ class Patcher:
             + (" The launch wrapper stays in its launch options." if by_wrapper else ""),
         }
 
-    def unpatch_game(self, appid: str, current_launch_options: str | None = None, confirmed_reset: bool = False) -> dict:
+    @mutating
+    def unpatch_game(
+        self, appid: str, current_launch_options: str | None = None, confirmed_reset: bool = False, confirmation: str | None = None,
+    ) -> dict:
         """Unpatch a Steam game: by its record, or — for a Decky Framegen patch, once the
         user confirmed what the preview showed — by resetting it. `current_launch_options` is None when Steam didn't
         say what they are; the answer's `launch_options` is what Steam is to set, None to leave them."""
         try:
+            if confirmation is not None or confirmed_reset:
+                self._confirm(self.preview_unpatch_game(appid, current_launch_options), confirmed_reset, confirmation)
             return self._unpatch_game(appid, current_launch_options, confirmed_reset)
         except Exception as exc:
             log.error(f"[DeckyScaler] unpatch_game failed for {appid}: {exc}")
@@ -808,7 +908,7 @@ class Patcher:
 
         metadata = files.read_json(marker_path)
         target_dir = marker_path.parent
-        result = self.unpatch_directory(target_dir)
+        result = self.unpatch_directory(target_dir, appid=str(appid))
         if result["status"] != "success":
             return result
         log.info(f"[DeckyScaler] unpatch_game success: appid={appid} target={target_dir}")
@@ -845,8 +945,9 @@ class Patcher:
         self, directory: Path, marker_path: Path | None, current_launch_options: str | None
     ) -> tuple[dict, tuple[plan.Operation, ...]]:
         """What resetting `directory` does, as the frontend shows it, and the operations that do it."""
-        if self._is_bundle(directory):
-            return _error(BUNDLE_IS_NOT_A_GAME), ()
+        self._check_directory(directory)
+        if read_marker(directory) is not None or self.patches.orphan_links(directory):
+            return _error(DAMAGED_RECORD), ()
         entries, plugin_entries = game_directory.listing(directory)
         marked_elsewhere = marker_path is not None and marker_path.parent != directory
         reset = stock_reset.plan(entries, plugin_entries, marked_elsewhere)
@@ -873,13 +974,8 @@ class Patcher:
         the user confirms first."""
         try:
             game, target, marker_path = self._reset_target(appid)
-            mode = self._unpatch_mode(marker_path)
-            if mode == RECORD:
-                return {"status": "success", "mode": RECORD, "name": game.name, "target_dir": str(target)}
-            if mode == REPAIR:
-                return _error(DAMAGED_RECORD)
-            preview, _ = self._reset_plan(target, marker_path, current_launch_options)
-            return {**preview, "mode": RESET, "name": game.name} if preview["status"] == "success" else preview
+            preview = self._preview(target, marker_path, str(appid), current_launch_options)
+            return {**preview, "name": game.name} if preview["status"] == "success" else preview
         except Exception as exc:
             log.error(f"[DeckyScaler] preview_unpatch_game failed for {appid}: {exc}")
             return _error(str(exc))

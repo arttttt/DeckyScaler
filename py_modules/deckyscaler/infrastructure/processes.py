@@ -12,14 +12,28 @@ from datetime import datetime
 log = logging.getLogger(__name__)
 
 
-def command_lines() -> list[str]:
+def command_lines(*, launching: bool = False) -> list[str]:
     """One command line per running process; empty when `ps` cannot be run."""
     try:
-        result = subprocess.run(["ps", "-eo", "args="], capture_output=True, text=True, check=False)
+        columns = "pid=,ppid=,args=" if launching else "args="
+        result = subprocess.run(["ps", "-eo", columns], capture_output=True, text=True, check=False)
     except OSError as exc:
         log.error(f"[DeckyScaler] running exe scan failed: {exc}")
         return []
-    return result.stdout.splitlines()
+    lines = result.stdout.splitlines()
+    if not launching:
+        return lines
+    # The CLI, its command substitution and Steam's wrapper shell all carry the
+    # game's EXE as an argument. Another launch has a different process chain.
+    commands = {}
+    for line in lines:
+        fields = line.split(None, 2)
+        if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit():
+            commands[int(fields[0])] = (int(fields[1]), fields[2])
+    pid = os.getpid()
+    while pid in commands:
+        pid, _ = commands.pop(pid)
+    return [command for _, command in commands.values()]
 
 
 def wait_while_running(fragment: str, timeout: float, poll: float = 0.5) -> bool:

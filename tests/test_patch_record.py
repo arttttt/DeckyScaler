@@ -86,6 +86,18 @@ def test_a_replacement_is_planned_against_restored_files_without_writing_them():
     assert remaining == {"other": "other", "x": "x.b"}
 
 
+def test_a_different_owner_cannot_take_over_or_remove_a_patch():
+    steam = {"appid": "123", "original_launch_options": "mangohud %command%"}
+    patch_record.check_owner(steam, "123", None)
+    for appid in (None, "456"):
+        with pytest.raises(PlanError, match="Steam"):
+            patch_record.check_owner(steam, appid, None)
+    with pytest.raises(PlanError):
+        patch_record.check_owner({"launcher": {}}, None, None)
+    with pytest.raises(PlanError):
+        patch_record.check_owner({"through": "wrapper"}, None, {"routes": []})
+
+
 def test_an_ini_must_be_placed_and_its_original_safely_backed_up_before_editing():
     name = "OptiScaler.ini"
     record = PatchRecord((Placed(name, None),), (Backup(name, name + ".b"),), ())
@@ -916,11 +928,16 @@ def test_a_repatch_keeps_the_users_ini_settings_unless_asked_to_reset_them(plugi
     assert sorted(p.name for p in game.iterdir()) == ["Game.exe", saved]
 
 
-def test_unpatching_a_directory_with_a_record_needs_no_confirmation(plugin, plugin_home, tmp_path):
+def test_a_record_preview_cannot_remove_a_different_patch(plugin, plugin_home, tmp_path):
     game = make_game_dir(tmp_path / "games" / "Game")
     run(plugin.manual_patch_directory(str(game), "dxgi.dll", STABLE))
 
-    assert run(plugin.preview_unpatch_directory(str(game))) == {"status": "success", "mode": "record", "target_dir": str(game)}
+    preview = run(plugin.preview_unpatch_directory(str(game)))
+    assert preview["mode"] == "record" and preview["target_dir"] == str(game)
+    assert run(plugin.manual_patch_directory(str(game), "winmm.dll", STABLE))["status"] == "success"
+    before = snapshot(game)
+    assert run(plugin.manual_unpatch_directory(str(game), False, preview["confirmation"]))["status"] == "error"
+    assert snapshot(game) == before
 
 
 def test_a_patched_game_whose_marker_names_a_stale_path_still_reads_as_patched(plugin, plugin_home, steam_library):

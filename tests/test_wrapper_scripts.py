@@ -178,7 +178,7 @@ def test_a_version_missing_from_the_library_is_an_error_not_a_fallback(wrapper, 
     assert sorted(p.name for p in game.iterdir()) == ["Game.exe"]
 
 
-def test_existing_ini_is_migrated_and_env_overrides_applied(wrapper, tmp_path):
+def test_environment_overrides_leave_the_games_own_ini_untouched(wrapper, tmp_path):
     ini = b"[Upscalers]\nDx12Upscaler=auto\n\n[FrameGen]\nFGType=nukems\n\n[Menu]\nUseHQFont=auto\n"
     game = make_game_dir(tmp_path / "games" / "Ini Game", {"OptiScaler.ini": ini})
 

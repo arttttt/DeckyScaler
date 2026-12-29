@@ -94,6 +94,20 @@ def operation_state(directory: Path, operations: tuple) -> dict[str, str | None]
             if name not in state:
                 path = checked_path(directory, name)
                 state[name] = "directory" if not path.is_symlink() and path.is_dir() else identity(directory, name)
+                if state[name] == "directory" and isinstance(operation, (plan.RemoveTree, plan.RemoveFileOrTree)):
+                    for child in path.rglob("*"):
+                        relative = child.relative_to(directory).as_posix()
+                        state[relative] = "directory" if not child.is_symlink() and child.is_dir() else identity(directory, relative)
+    return state
+
+
+def executable_state(directory: Path) -> dict[str, tuple[int, int, int, int]]:
+    """Bind a preview to the selected installation even if only its EXE is replaced."""
+    state = {}
+    for path in directory.iterdir():
+        if path.suffix.lower() == ".exe":
+            info = path.stat()
+            state[path.name] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
     return state
 
 

@@ -80,7 +80,7 @@ A game the original Decky Framegen patched says so in its status ("Patched by De
 - A setting set here replaces a change to it in OptiScaler's in-game menu once the game closes; settings left on auto stay as the menu saved them.
 
 ### OptiScaler settings as environment variables
-Games started through the [launch wrapper](#the-launch-wrapper) also take OptiScaler settings from environment variables set before it; a game patched from the plugin's panel doesn't read them. This is useful for giving several games the same settings by the time they start.
+The [launch wrapper](#the-launch-wrapper) applies environment variables only to an `OptiScaler.ini` that DeckyScaler placed. If the game already had an INI, the wrapper leaves it untouched. Patching from the panel ignores these variables.
 
 For example, considering the following sample from an OptiScaler 10 `OptiScaler.ini`:
 ```

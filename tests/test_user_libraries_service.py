@@ -275,6 +275,23 @@ def test_applying_to_a_steam_game_leaves_launch_options_its_last_patch_set(plugi
     assert applied == [{"name": "Portal 2", "appid": "620", "launch_options": None}]
 
 
+def test_a_conflict_cannot_save_a_library_choice_or_prevent_other_games_from_updating(plugin, home, plugin_home, steam_library):
+    libraries = owner(home)
+    libraries.install(ul.ANR, "anr-v-b19")
+    broken = steam_library.add_game("620", "Changed")
+    steam_library.add_game("621", "Ready")
+    for appid in ("620", "621"):
+        assert run(plugin.patch_game(appid, "dxgi.dll", "", NIGHTLY))["status"] == "success"
+    (broken / "dxgi.dll").unlink()
+    before = libraries.choices.read()
+    assert run(plugin.user_library_choose("620", FG, "anr-v-b19"))["status"] == "error"
+    assert libraries.choices.read() == before
+    run(plugin.user_library_choose("global", FG, "anr-v-b19"))
+    result = run(plugin.user_libraries_apply())
+    assert [item["name"] for item in result["applied"]] == ["Ready"]
+    assert result["failed"][0]["name"] == "Changed" and "changed" in result["failed"][0]["message"]
+
+
 def test_a_second_library_is_turned_away_while_one_is_added_or_downloaded(home, tmp_path):
     busy = owner(home)
     picked = tmp_path / "picked.dll"
