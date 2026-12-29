@@ -59,7 +59,7 @@ def _game(home: Path, config: Path, db: Path, row: tuple, selected: str | None) 
     for variant, launch in lutris.variants(game, configs, selected).items():
         exe = _expanded(launch.get("exe", ""), home)
         target = verified_exe(directory, exe)
-        if not target or launch.get("command"):
+        if not target or "command" in launch:
             issues.append(f"Choose the game executable manually for Lutris game {game_id}.")
             continue
         candidates.append(Candidate(

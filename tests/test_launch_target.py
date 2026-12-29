@@ -81,6 +81,7 @@ def test_discovery_deduplicates_only_identical_routes():
 @pytest.mark.parametrize("command", [
     ["lutris", "lutris:rungameid/8"], ["lutris", "lutris:rungameid/7/missing"],
     ["lutris", "lutris:rungameid/7/custom"], ["lutris", "lutris:rungameid/7/store"],
+    ["lutris", "lutris:rungameid/7/empty"],
     ["sh", "-c", "lutris lutris:rungameid/7"], ["heroic", "heroic://launch/Quail"],
     ["proton", "run", "/Games/EpicGamesLauncher.EXE"], ["wine", "com.epicgames.launcher://apps/X"],
 ])
@@ -139,6 +140,9 @@ def lutris_library(data, config, game):
     exe: store/EpicGamesLauncher.exe
   - name: custom
     command: sh
+    exe: x64/Game.exe
+  - name: empty
+    command: ''
     exe: x64/Game.exe
 wine:
   version: system
