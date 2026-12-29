@@ -44,11 +44,11 @@ const setup = (source: LaunchRoute["source"], rule: string): string => {
   if (source === "heroic") {
     return `In this game's Heroic settings, add ${rule} to WINEDLLOVERRIDES under Environment Variables. Keep other entries and resolve conflicting rules for this DLL.`;
   }
+  const [name, value] = rule.split("=");
   if (source === "lutris") {
-    const [name, value] = rule.split("=");
     return `In Lutris → Runner options → DLL overrides, set ${name} to ${value}. Check other launches that share this profile.`;
   }
-  return `Check the Wine override ${rule} and any Proton overrides in this prefix. An EXE name rule can affect other games with the same EXE. Avoid changing the whole client.`;
+  return `Check Proton and launcher overrides first. In this prefix's winecfg, select the game EXE under Applications. Under Libraries set ${name} to Native then Builtin. This can affect other games with the same EXE name.`;
 };
 
 type Patch = LauncherPatch | Extract<LauncherPreview, { ok: true }>;

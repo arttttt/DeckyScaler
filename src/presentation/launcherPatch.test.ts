@@ -41,6 +41,9 @@ describe("shared launcher patch", () => {
   it.each(["epic", "lutris_epic"] as const)("warns about a shared %s client", (source) => {
     const details = patchDetails({ ...patch, routes: [{ ...lutris, source }] });
     expect(details).toContain("other games with the same EXE");
+    expect(details).toContain("winecfg");
+    expect(details).toContain("dxgi to Native then Builtin");
+    expect(details).toContain("Proton");
     expect(details).not.toContain("Runner options");
   });
 
