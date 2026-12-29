@@ -101,7 +101,7 @@ const describeInstalled = (version: InstalledVersion): string =>
   [
     version.channel === "nightly" ? "Nightly" : "Stable",
     byteSize(version.size),
-    ...(version.incomplete ? ["incomplete: some of its files are gone, download it again"] : []),
+    ...(version.incomplete ? ["Files missing or changed. Choose Download again."] : []),
   ].join(" · ");
 
 const busyDescription = (action: ManageAction, download: ReleaseDownload | null): string =>

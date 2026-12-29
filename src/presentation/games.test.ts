@@ -98,6 +98,7 @@ describe("the Games page", () => {
   });
 
   it("says what is wrong with a patch and what to do", () => {
+    expect(rowOf(game({ version_changed: true, dll_present: false })).lines[1]).toContain("Download again");
     expect(rowOf(game({ dll_present: false })).lines[1]).toBe("dxgi.dll is missing: patch it again.");
     expect(rowOf(game({ record: "incomplete", dll_present: false })).lines[1]).toBe("The patch didn't finish: unpatch it, then patch again.");
     expect(rowOf(game({ record: "damaged", dll_present: false })).lines[1]).toBe("Its patch record is damaged: patch it again to repair it.");

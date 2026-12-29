@@ -46,6 +46,7 @@ export const getGameStatus = callable<
     lacks_version_files?: boolean;
     /** Files a game gets from its version are gone from the version: downloading it again brings them back. */
     version_incomplete?: boolean;
+    version_changed?: boolean;
   }
 >("get_game_status");
 
@@ -95,7 +96,7 @@ export type InstalledVersion = {
   size: number;
   /** Whether a game patched with it takes the user's libraries (OptiScaler 10 does). */
   libraries: boolean;
-  /** Files it was unpacked with are gone from it: Download again brings them back. */
+  /** Files are missing or changed. Download again restores them. */
   incomplete: boolean;
 };
 
@@ -507,6 +508,7 @@ export type PatchedGame = {
   lacks_version_files: boolean;
   /** Files a game gets from its version are gone from the version: downloading it again brings them back. */
   version_incomplete: boolean;
+  version_changed?: boolean;
   patched_at: string | null;
   /** Its marker's record: whole, stopped before the last file, or damaged (patching again repairs it). */
   record: "ok" | "incomplete" | "damaged";

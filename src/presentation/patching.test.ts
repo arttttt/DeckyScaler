@@ -115,6 +115,12 @@ describe("steam game view", () => {
     optiscaler_version: "stable-0.9.4",
   };
 
+  it("warns when a shared version changed even though the game still has its proxy", () => {
+    const view = steamGameView({ ...base, status: { ...patched, version_changed: true } });
+    expect(view.status.tone).toBe("warning");
+    expect(view.versionLine).toContain("Download again");
+  });
+
   it("offers patching an unpatched game and reinstalling or switching a patched one", () => {
     const unpatched = steamGameView({ ...base, status: { status: "success", install_found: true, patched: false } });
     expect(unpatched).toMatchObject({
