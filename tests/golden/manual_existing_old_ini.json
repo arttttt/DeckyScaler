@@ -34,6 +34,9 @@
         ],
         "dll_name": "dxgi.dll",
         "family": "0.9",
+        "fingerprints": {
+          "dxgi.dll.b": "1bd57790ad722a5fc42de7b004ac6877ebcdc5c739f24d9bd9d66ed462ec0122"
+        },
         "format": 2,
         "game_name": "",
         "libraries": [],

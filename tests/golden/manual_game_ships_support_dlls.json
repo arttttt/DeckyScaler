@@ -46,6 +46,12 @@
         ],
         "dll_name": "dxgi.dll",
         "family": "0.9",
+        "fingerprints": {
+          "OptiScaler.ini": "552e0f5cc267c08248dfcd92ddb8cc7c69e8f019c8ace2511c6667e59378e5b4",
+          "amd_fidelityfx_dx12.dll.b": "6a9461e3c6140dde3b7d9aaa8e110d3b31e3b6afbd0aa9241cae9fa3ea7f6738",
+          "amd_fidelityfx_upscaler_dx12.dll.b": "17732ec3a84c50acb0f3f3c9c00606946113f309278c1fc6a162b3bd0d970b29",
+          "libxess.dll.b": "e16c13bd6032d5da7fa7f13d43c95d464e9e80fe59035023fd1727a723fa3f0d"
+        },
         "format": 2,
         "game_name": "",
         "libraries": [],

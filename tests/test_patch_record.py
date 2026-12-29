@@ -10,7 +10,7 @@ import pytest
 
 from conftest import NIGHTLY, STABLE, game_file, make_game_dir, run, snapshot, write
 from deckyscaler.domain import patch_record
-from deckyscaler.domain.patch_plan import Copy, DeleteFile, Link, Move, RemoveTree
+from deckyscaler.domain.patch_plan import Copy, DeleteFile, Link, Move, PlanError
 from deckyscaler.domain.patch_record import Backup, PatchRecord, Placed, RemoveDirIfEmpty
 from deckyscaler.infrastructure import game_directory
 
@@ -52,12 +52,13 @@ def test_a_plan_is_recorded_as_placed_files_backups_and_created_directories():
     )
 
 
-def test_what_a_patch_whose_record_is_gone_left_is_every_link_into_the_plugins_home():
+def test_repair_recognises_only_links_to_matching_version_files():
     links = {
         "dxgi.dll": "/home/deck/deckyscaler/library/versions/v/files/OptiScaler.dll",
         "dxgi.dll.b": "/home/deck/deckyscaler/library/versions/old/files/OptiScaler.dll",  # set aside as a backup
         "OptiScaler/libxess.dll": "/home/deck/deckyscaler/library/versions/v/files/OptiScaler/libxess.dll",
-        "OptiScaler/D3D12_OptiScaler/D3D12Core.dll": "/home/deck/deckyscaler/library/versions/v/files/x.dll",
+        "OptiScaler/D3D12_OptiScaler/D3D12Core.dll": "/home/deck/deckyscaler/library/versions/v/files/OptiScaler/D3D12_OptiScaler/D3D12Core.dll",
+        "foreign.dll": "/home/deck/deckyscaler/library/versions/v/files/x.dll",
         "OptiScaler/amdxcffx64.dll": "/home/deck/.steam/steamapps/compatdata/1/pfx/amdxcffx64.dll",  # FSR 4's driver
         "game.dll": "/home/deck/Games/game.dll",  # the user's own
         "near.dll": "/home/deck/deckyscaler-old/x.dll",  # beside the home, not in it
@@ -78,16 +79,21 @@ def test_what_a_patch_whose_record_is_gone_left_is_every_link_into_the_plugins_h
     assert patch_record.left_behind(()) == ()
 
 
-def test_what_a_lost_patch_left_takes_the_plugins_library_folders_whole():
-    dirs = ("OptiScaler/user-libraries", "OptiScaler/custom/Uniscaler")
-
-    assert patch_record.left_behind(("dxgi.dll",), dirs) == (
-        DeleteFile("dxgi.dll"),
-        RemoveTree("OptiScaler/user-libraries"),
-        RemoveTree("OptiScaler/custom/Uniscaler"),
-        RemoveDirIfEmpty("OptiScaler/custom"),
-        RemoveDirIfEmpty("OptiScaler"),
+def test_a_replacement_is_planned_against_restored_files_without_writing_them():
+    remaining = patch_record.after_undo(
+        frozenset({"d", "d/x", "other", "x.b"}), (DeleteFile("d/x"), RemoveDirIfEmpty("d"), Move("x.b", "x")),
     )
+    assert remaining == {"other": "other", "x": "x.b"}
+
+
+def test_an_ini_must_be_placed_and_its_original_safely_backed_up_before_editing():
+    name = "OptiScaler.ini"
+    record = PatchRecord((Placed(name, None),), (Backup(name, name + ".b"),), ())
+    ready = {name: "new", name + ".b": "original"}
+    assert patch_record.editable_ini(record, True, ready)
+    assert not patch_record.editable_ini(record, False, ready)
+    assert not patch_record.editable_ini(record, True, {name: "original"})
+    assert not patch_record.editable_ini(record, True, {**ready, name: "link:/file"})
 
 
 def test_a_backup_a_patch_whose_record_is_gone_set_aside_is_restored_by_the_next_one():
@@ -156,7 +162,10 @@ def test_the_games_own_files_unpatch_cant_put_back_are_those_whose_backup_is_gon
     # Where the patch placed nothing, anything there is the game's own, put back since (a verify): nothing is lost.
     assert patch_record.unrestorable(patch, {**told, "winmm.dll": patch_record.FILE}) == ("libxess.dll", "a.dll")
     assert patch_record.unrestorable(patch, {**read, "winmm.dll": "7" * 64}) == ("libxess.dll",)
-    assert {op.name for op in patch_record.plan_unpatch(patch, read, marker="m")} == {"libxess.dll", "m"}  # what Unpatch takes
+    with pytest.raises(PlanError, match="dxgi.dll"):
+        patch_record.plan_unpatch(patch, read)
+    # A legacy record can still identify its link after losing its backup.
+    assert DeleteFile("libxess.dll") in patch_record.plan_unpatch(patch, gone)
 
 
 def test_the_record_round_trips_through_the_marker_and_old_markers_have_none():
@@ -168,6 +177,9 @@ def test_the_record_round_trips_through_the_marker_and_old_markers_have_none():
     assert patch_record.parse({"dll_name": "dxgi.dll", "backed_up_files": []}) is None
     assert patch_record.parse({"format": 2, "placed": "garbage"}) is None
     assert patch_record.parse({**marker, "format": 1}) is None
+    for path in ("../outside", "/absolute", "d/../x", ".", None):
+        assert patch_record.parse({**marker, "placed": [{"path": path, "sha256": None}]}) is None
+    assert patch_record.parse({**marker, "backups": [{"original": "x", "backup": "other"}]}) is None
     owning = PatchRecord(recorded.placed, (), ("OptiScaler/custom/A", "OptiScaler/custom"), ("OptiScaler/custom/A",))
     assert patch_record.parse(patch_record.to_json(owning, complete=True)) == owning
     assert patch_record.parse({k: v for k, v in marker.items() if k != "owned_dirs"}).owned_dirs == ()
@@ -218,6 +230,7 @@ RECORD = PatchRecord(
             Placed("D3D12_Optiscaler/D3D12Core.dll", "e" * 64)),
     backups=(Backup("libxess.dll", "libxess.dll.b"),),
     created_dirs=("D3D12_Optiscaler",),
+    fingerprints={"OptiScaler.ini": "f" * 64, "libxess.dll.b": "9" * 64},
 )
 
 
@@ -244,26 +257,41 @@ def test_undoing_removes_what_was_placed_restores_backups_and_drops_the_marker_l
     )
 
 
-def test_a_folder_the_patch_owns_goes_whole_before_the_empty_ones():
+def test_provider_directories_are_removed_only_when_empty():
     owning = PatchRecord((Placed("OptiScaler/custom/A/dlssg/a.dll", "1" * 64),), (), ("OptiScaler/custom/A/dlssg", "OptiScaler/custom/A"), ("OptiScaler/custom/A",))
 
     operations = patch_record.plan_unpatch(owning, {"OptiScaler/custom/A/dlssg/a.dll": "1" * 64})
 
     assert operations == (
         DeleteFile("OptiScaler/custom/A/dlssg/a.dll"),
-        RemoveTree("OptiScaler/custom/A"),
         RemoveDirIfEmpty("OptiScaler/custom/A/dlssg"),
         RemoveDirIfEmpty("OptiScaler/custom/A"),
         DeleteFile("DECKYSCALER_PATCH"),
     )
 
 
-def test_a_backup_comes_back_over_a_file_put_there_since():
+def test_changed_files_and_changed_backups_block_restoration():
     current = {"dxgi.dll": "a" * 64, "libxess.dll": "1" * 64, "libxess.dll.b": "9" * 64}
 
-    operations = patch_record.plan_unpatch(RECORD, current)
+    with pytest.raises(PlanError, match="libxess.dll and libxess.dll.b"):
+        patch_record.plan_unpatch(RECORD, current)
+    with pytest.raises(PlanError, match="libxess.dll and libxess.dll.b"):
+        patch_record.plan_unpatch(RECORD, {"libxess.dll.b": "2" * 64})
 
-    assert operations.index(DeleteFile("libxess.dll")) < operations.index(Move("libxess.dll.b", "libxess.dll"))
+
+def test_neither_an_original_nor_a_previous_ini_save_can_be_lost_on_retry():
+    ini = "OptiScaler.ini"
+    original = "f" * 64
+    record = PatchRecord((Placed(ini, None),), (Backup(ini, ini + ".b"),), (), fingerprints={ini: original, ini + ".b": original})
+    assert patch_record.plan_unpatch(record, {ini: original}) == (DeleteFile("DECKYSCALER_PATCH"),)
+    edited = {ini: "edited", ini + ".b": original}
+    assert patch_record.plan_unpatch(record, edited)[0] == Move(ini, ini + ".deckyscaler-saved")
+    with pytest.raises(PlanError, match="deckyscaler-saved"):
+        patch_record.plan_unpatch(record, {**edited, ini + ".deckyscaler-saved": "older"})
+    assert not patch_record.editable_ini(record, True, {ini: "edited", ini + ".b": "changed"})
+    retained = patch_record.protected_record(PatchRecord(record.placed, (), ()), {}, {}, record, frozenset({ini}))
+    assert retained == record
+    assert patch_record.parse(patch_record.to_json(retained, complete=True)) == record
 
 
 def test_a_file_put_there_since_stays_when_nothing_was_backed_up_for_it():
@@ -313,6 +341,107 @@ def test_an_interrupted_patch_can_still_be_undone(plugin, plugin_home, tmp_path,
 
     assert run(plugin.manual_unpatch_directory(str(game)))["status"] == "success"
     assert snapshot(game) == before
+
+
+@pytest.mark.parametrize("after_move", [False, True])
+def test_retrying_an_interrupted_reset_never_edits_the_original_ini(plugin_home, home, game_dir, monkeypatch, after_move):
+    from deckyscaler.application.patcher import Patcher
+
+    ini = write(game_dir / "OptiScaler.ini", b"[FSR]\nFsr4Model=0\n")
+    original = ini.read_bytes()
+    patcher = Patcher(home)
+    patcher.settings.save_global({("FSR", "Fsr4Model"): "1"})
+    execute = game_directory.execute
+
+    def interrupt(operations, directory, source):
+        i = operations.index(Move("OptiScaler.ini", "OptiScaler.ini.b"))
+        execute(operations[:i + int(after_move)], directory, source)
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as stopped:
+        stopped.setattr(game_directory, "execute", interrupt)
+        assert patcher.patch_directory(game_dir, "dxgi.dll", reset_ini=True)["status"] == "error"
+    retry = Patcher(home)
+    assert retry.patch_directory(game_dir, "dxgi.dll")["status"] == "success"
+    assert retry.unpatch_directory(game_dir)["status"] == "success"
+    assert ini.read_bytes() == original
+
+
+def test_invalid_replacement_leaves_the_existing_patch_and_index_intact(plugin_home, home, game_dir):
+    from deckyscaler.application.patcher import Patcher
+
+    patcher = Patcher(home)
+    assert patcher.patch_directory(game_dir, "dxgi.dll", version_id=STABLE)["status"] == "success"
+    before = snapshot(game_dir)
+    index = (plugin_home / "patched.json").read_bytes()
+    (plugin_home / "library" / "versions" / NIGHTLY / "files" / "OptiScaler.dll").unlink()
+    assert patcher.patch_directory(game_dir, "dxgi.dll", version_id=NIGHTLY)["status"] == "error"
+    assert snapshot(game_dir) == before
+    assert (plugin_home / "patched.json").read_bytes() == index
+
+
+def test_a_carried_ini_keeps_its_backup_and_never_overwrites_a_previous_save(plugin_home, home, game_dir):
+    from deckyscaler.application.patcher import Patcher
+
+    patcher = Patcher(home)
+    ini = write(game_dir / "OptiScaler.ini", b"original")
+    assert patcher.patch_directory(game_dir, "dxgi.dll", reset_ini=True)["status"] == "success"
+    edited = ini.read_bytes() + b"\n[Mine]\nKeep=1\n"
+    ini.write_bytes(edited)
+    assert patcher.patch_directory(game_dir, "winmm.dll")["status"] == "success"
+    saved = write(game_dir / "OptiScaler.ini.deckyscaler-saved", b"earlier")
+    before = snapshot(game_dir)
+    assert patcher.unpatch_directory(game_dir)["status"] == "error"
+    assert snapshot(game_dir) == before
+    saved.unlink()
+    assert patcher.unpatch_directory(game_dir)["status"] == "success"
+    assert ini.read_bytes() == b"original" and saved.read_bytes() == edited
+
+
+def test_a_partial_restore_does_not_remove_the_original_on_retry(plugin_home, home, game_dir, monkeypatch):
+    from deckyscaler.application.patcher import Patcher
+
+    patcher = Patcher(home)
+    ini = write(game_dir / "OptiScaler.ini", b"original")
+    assert patcher.patch_directory(game_dir, "dxgi.dll", reset_ini=True)["status"] == "success"
+    execute = game_directory.execute
+
+    def interrupt(operations, directory, source):
+        execute(operations[:-1], directory, source)
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as stopped:
+        stopped.setattr(game_directory, "execute", interrupt)
+        assert patcher.unpatch_directory(game_dir)["status"] == "error"
+    assert Patcher(home).unpatch_directory(game_dir)["status"] == "success"
+    assert ini.read_bytes() == b"original"
+
+
+@pytest.mark.parametrize("stop", ["restored", "published"])
+def test_an_interrupted_version_switch_holds_both_versions_and_allows_undo(plugin_home, home, game_dir, monkeypatch, stop):
+    from deckyscaler.application.patcher import Patcher
+    from deckyscaler.infrastructure import files
+
+    patcher = Patcher(home)
+    write(game_dir / "dxgi.dll", b"original")
+    before = snapshot(game_dir)
+    assert patcher.patch_directory(game_dir, "dxgi.dll", version_id=STABLE)["status"] == "success"
+    replace = files.replace_json
+
+    def interrupt(path, data):
+        if data.get("optiscaler_version") == NIGHTLY:
+            if stop == "published":
+                replace(path, data)
+            raise OSError("interrupted")
+        replace(path, data)
+
+    with monkeypatch.context() as stopped:
+        stopped.setattr(files, "replace_json", interrupt)
+        assert patcher.patch_directory(game_dir, "dxgi.dll", version_id=NIGHTLY)["status"] == "error"
+    retry = Patcher(home)
+    assert set(retry.patches.rows()[0]["versions"]) == {STABLE, NIGHTLY}
+    assert retry.unpatch_directory(game_dir)["status"] == "success"
+    assert snapshot(game_dir) == before
 
 
 def test_a_marker_write_cut_short_leaves_the_record_whole_and_cleans_its_stage(plugin, plugin_home, tmp_path, monkeypatch):
@@ -407,16 +536,16 @@ def test_a_damaged_record_is_said_unpatching_is_refused_and_patching_again_repai
     assert as_before_but_the_ini(snapshot(root), before)
 
 
-def test_the_launch_wrapper_repairs_a_damaged_record_as_the_game_starts(plugin, plugin_home, home, tmp_path):
-    from deckyscaler.application.launch_wrapper import LaunchWrapper
+def test_the_launch_wrapper_refuses_an_automatic_repair(plugin, plugin_home, home, tmp_path):
+    from deckyscaler.application.launch_wrapper import LaunchWrapper, WrapperError
 
     game = make_game_dir(tmp_path / "games" / "Game")
     LaunchWrapper(home, {}).patch([str(game / "Game.exe")], "dxgi.dll")
     (game / "DECKYSCALER_PATCH").write_text("")
-
-    LaunchWrapper(home, {}).patch([str(game / "Game.exe")], "dxgi.dll")
-
-    assert patch_record.state(json.loads((game / "DECKYSCALER_PATCH").read_text())) == patch_record.OK
+    before = snapshot(game)
+    with pytest.raises(WrapperError, match="damaged"):
+        LaunchWrapper(home, {}).patch([str(game / "Game.exe")], "dxgi.dll")
+    assert snapshot(game) == before
 
 
 @pytest.mark.parametrize("version", [STABLE, NIGHTLY])
@@ -518,7 +647,8 @@ def test_a_repair_clears_the_links_of_a_version_no_longer_in_the_library(plugin,
     before = snapshot(game)
     run(plugin.manual_patch_directory(str(game), "dxgi.dll", NIGHTLY))
     (game / "DECKYSCALER_PATCH").unlink()
-    assert run(plugin.library_remove(NIGHTLY))["status"] == "success"  # nothing records a game using it now
+    assert run(plugin.library_remove(NIGHTLY))["status"] == "error"
+    shutil.rmtree(plugin_home / "library" / "versions" / NIGHTLY)
 
     assert run(plugin.manual_patch_directory(str(game), "dxgi.dll", STABLE))["status"] == "success"
     assert not (game / "OptiScaler").exists()
@@ -586,6 +716,19 @@ def test_a_placed_link_leading_nowhere_is_changed(plugin, plugin_home, home, tmp
     (plugin_home / "library" / "versions" / NIGHTLY / "files" / "OptiScaler" / "libxess.dll").unlink()
 
     assert run(plugin.patched_games())["games"][0]["changed_files"] == ["OptiScaler/libxess.dll"]
+
+
+def test_a_redirected_proxy_is_neither_ready_nor_removed(plugin, plugin_home, steam_library):
+    root = steam_library.add_game("951", "Redirected Game")
+    run(plugin.patch_game("951", "dxgi.dll", "", STABLE))
+    proxy = root / "dxgi.dll"
+    proxy.unlink()
+    proxy.symlink_to(root / "Game.exe")
+    assert not run(plugin.get_game_status("951"))["patched"]
+    assert not run(plugin.patched_games())["games"][0]["dll_present"]
+    before = snapshot(root)
+    assert run(plugin.unpatch_game("951"))["status"] == "error"
+    assert snapshot(root) == before
 
 
 def test_a_game_whose_backup_is_gone_says_so_before_and_after_unpatching(plugin, plugin_home, steam_library):
@@ -695,17 +838,16 @@ def test_what_is_in_a_game_is_looked_for_only_where_asked_and_never_through_a_li
     assert game_directory.contents(linked, ("OptiScaler/D3D12_OptiScaler", "OptiScaler", "")) == {"OptiScaler": str(tmp_path / "kept")}
 
 
-def test_unpatching_restores_the_backup_over_a_file_put_there_after_patching(plugin, plugin_home, tmp_path):
+def test_unpatch_and_repatch_do_not_restore_a_backup_over_a_game_update(plugin, plugin_home, tmp_path):
     game = make_game_dir(tmp_path / "games" / "Game", {"libxess.dll": game_file("libxess.dll")})
     run(plugin.manual_patch_directory(str(game), "dxgi.dll", STABLE))
     (game / "libxess.dll").unlink()  # replacing the file; writing through the link would change the library
     write(game / "libxess.dll", b"someone's own libxess")
 
-    assert run(plugin.manual_unpatch_directory(str(game)))["status"] == "success"
-    # The directory goes back to how it was before the patch: what came after is its owner's to track.
-    assert (game / "libxess.dll").read_bytes() == game_file("libxess.dll")
-    assert not (game / "libxess.dll.b").exists()
-    assert not (game / "dxgi.dll").exists()
+    before = snapshot(game)
+    for result in (run(plugin.manual_unpatch_directory(str(game))), run(plugin.manual_patch_directory(str(game), "dxgi.dll", NIGHTLY))):
+        assert result["status"] == "error" and "libxess.dll and libxess.dll.b" in result["message"]
+        assert snapshot(game) == before
 
 
 def test_a_failed_unpatch_keeps_the_marker_and_says_so(plugin, plugin_home, tmp_path, monkeypatch):
@@ -768,9 +910,10 @@ def test_a_repatch_keeps_the_users_ini_settings_unless_asked_to_reset_them(plugi
     assert patcher.patch_directory(game, "dxgi.dll", reset_ini=reset_ini)["status"] == "success"
 
     assert (b"Keep=1" in (game / "OptiScaler.ini").read_bytes()) is not reset_ini
-    # Either way the ini is the patch's, and unpatching removes it.
     assert patcher.unpatch_directory(game)["status"] == "success"
-    assert sorted(p.name for p in game.iterdir()) == ["Game.exe"]
+    saved = "OptiScaler.ini.deckyscaler-saved" if reset_ini else "OptiScaler.ini"
+    assert b"Keep=1" in (game / saved).read_bytes()
+    assert sorted(p.name for p in game.iterdir()) == ["Game.exe", saved]
 
 
 def test_unpatching_a_directory_with_a_record_needs_no_confirmation(plugin, plugin_home, tmp_path):

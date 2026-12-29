@@ -74,7 +74,27 @@ def identity(directory: Path, name: str) -> str | None:
 def current_state(directory: Path, patch: patch_record.PatchRecord) -> dict[str, str | None]:
     """The identity now of every file a recorded patch placed, backed up or set aside that is still there: a symlink's
     target (even a dangling one), a file's sha256."""
-    return {path: value for path in _recorded_paths(patch) if (value := identity(directory, path)) is not None}
+    paths = _recorded_paths(patch)
+    paths += [p.path + patch_record.SAVED_SUFFIX for p in patch.placed if p.sha256 is None]
+    return {path: value for path in paths if (value := identity(directory, path)) is not None}
+
+
+def operation_state(directory: Path, operations: tuple) -> dict[str, str | None]:
+    """Snapshot the game paths a preview refers to, including absent destinations."""
+    state = {}
+    for operation in operations:
+        match operation:
+            case plan.Move(source, destination):
+                names = (source, destination)
+            case plan.Copy(_, name) | plan.Link(_, name):
+                names = (name,)
+            case _:
+                names = (operation.name,)
+        for name in names:
+            if name not in state:
+                path = checked_path(directory, name)
+                state[name] = "directory" if not path.is_symlink() and path.is_dir() else identity(directory, name)
+    return state
 
 
 def contents(directory: Path, dirs: tuple[str, ...]) -> dict[str, str | None]:

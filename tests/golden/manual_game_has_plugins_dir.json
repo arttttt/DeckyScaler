@@ -27,6 +27,9 @@
         ],
         "dll_name": "dxgi.dll",
         "family": "0.9",
+        "fingerprints": {
+          "OptiScaler.ini": "552e0f5cc267c08248dfcd92ddb8cc7c69e8f019c8ace2511c6667e59378e5b4"
+        },
         "format": 2,
         "game_name": "",
         "libraries": [],

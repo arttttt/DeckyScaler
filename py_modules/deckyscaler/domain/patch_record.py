@@ -2,16 +2,16 @@
 
 Unpatching undoes exactly that record: it removes the files the patch placed, restores the
 backups it made and removes the directories it created. It touches nothing else, so it works
-for any OptiScaler layout and for versions no longer in the library. A file the game has
-replaced since (an update) is the game's: it stays, and the backup it superseded is dropped.
+for any OptiScaler layout and for versions no longer in the library. An update beside an
+original is a conflict: neither file can be discarded.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 
-from . import bundle
+from . import bundle, library
 from .patch_plan import (
     BACKUP_SUFFIX,
     INI_FILENAME,
@@ -20,12 +20,14 @@ from .patch_plan import (
     Link,
     Move,
     Operation,
-    RemoveTree,
+    PlanError,
 )
 
 LINK_PREFIX = "link:"
 """What identifies a placed symlink in place of a sha256: `link:` and the path it points to. A link is
 ours while it points where we pointed it, whether or not its target still exists."""
+
+SAVED_SUFFIX = ".deckyscaler-saved"
 
 FORMAT = 2
 """Markers without this format come from plugin versions before the record existed."""
@@ -36,7 +38,7 @@ class Placed:
     path: str
     sha256: str | None
     """The content placed (a link's is its target, see LINK_PREFIX); None for a file a program rewrites
-    (OptiScaler's ini, a library's settings), which is ours whatever it holds."""
+    (OptiScaler's ini, a library's settings)."""
 
 
 @dataclass(frozen=True)
@@ -51,8 +53,9 @@ class PatchRecord:
     backups: tuple[Backup, ...]
     created_dirs: tuple[str, ...]
     owned_dirs: tuple[str, ...] = ()
-    """Directories the patch created whose every file is the patch's, whoever wrote it (a library provider's
-    folder, its logs too): unpatching removes them whole."""
+    """Provider directories recorded by earlier versions. Unlisted files inside them stay."""
+    fingerprints: dict[str, str] = field(default_factory=dict)
+    """The originals before moving them, by backup name, and the initial content of editable files."""
 
 
 @dataclass(frozen=True)
@@ -108,23 +111,61 @@ def record(
 
 
 def made_by_the_plugin(contents: dict[str, str | None], plugin_home: str) -> tuple[str, ...]:
-    """The links in a game (`contents` maps each entry's path to its target, None for what isn't a link) pointing into
-    the plugin's home: only a patch of the plugin's makes one, a backup's name included."""
-    return tuple(
-        sorted(path for path, target in contents.items() if target is not None and PurePosixPath(target).is_relative_to(plugin_home))
-    )
+    """Only links into a version's files at the path a patch would use."""
+    versions = PurePosixPath(plugin_home) / "library" / "versions"
+    found = []
+    for path, target in contents.items():
+        if target is None or not PurePosixPath(target).is_relative_to(versions):
+            continue
+        parts = PurePosixPath(target).relative_to(versions).parts
+        if len(parts) < 3 or parts[1] != library.FILES_DIRNAME or ".." in parts:
+            continue
+        name = path.removesuffix(BACKUP_SUFFIX)
+        if "/".join(parts[2:]) == ("OptiScaler.dll" if name in bundle.VALID_DLL_NAMES else name):
+            found.append(path)
+    return tuple(sorted(found))
 
 
-def left_behind(links: tuple[str, ...], dirs: tuple[str, ...] = ()) -> tuple[Operation | RemoveDirIfEmpty, ...]:
-    """What a patch whose record is gone left in a game, to clear before patching it again: its links
-    (`made_by_the_plugin`), the folders only the plugin's libraries fill (`dirs`, whole), then the directories that
-    held them, deepest first, should nothing else be in them."""
-    holding = {str(parent) for path in (*links, *dirs) for parent in PurePosixPath(path).parents if str(parent) != "."}
+def left_behind(links: tuple[str, ...]) -> tuple[Operation | RemoveDirIfEmpty, ...]:
+    """Only links we recognise and the directories that held them, if empty."""
+    holding = {str(parent) for path in links for parent in PurePosixPath(path).parents if str(parent) != "."}
     return (
         *(DeleteFile(path) for path in links),
-        *(RemoveTree(path) for path in dirs),
         *(RemoveDirIfEmpty(path) for path in sorted(holding, key=lambda path: (-path.count("/"), path))),
     )
+
+
+def after_undo(entries: frozenset[str], undo: tuple[Operation | RemoveDirIfEmpty, ...]) -> dict[str, str]:
+    """Map the projected paths after an undo to the paths that hold them now."""
+    remaining = {name: name for name in entries}
+    for operation in undo:
+        match operation:
+            case DeleteFile(name):
+                remaining.pop(name, None)
+            case Move(source, destination):
+                if destination in remaining:
+                    raise PlanError(f"Cannot move {source} over {destination}. Both files were kept.")
+                remaining[destination] = remaining.pop(source)
+            case RemoveDirIfEmpty(name):
+                if not any(path.startswith(name + "/") for path in remaining):
+                    remaining.pop(name, None)
+    return remaining
+
+
+def protected_record(
+    patch: PatchRecord, originals: dict[str, str], editable: dict[str, str],
+    previous: PatchRecord | None, carried: frozenset[str],
+) -> PatchRecord:
+    """Carry both an edited INI and its original backup across a repatch."""
+    backups = patch.backups
+    fingerprints = {**originals, **editable}
+    if previous:
+        retained = tuple(b for b in previous.backups if b.original in carried)
+        backups += retained
+        for path in (*carried, *(b.backup for b in retained)):
+            if path in previous.fingerprints:
+                fingerprints[path] = previous.fingerprints[path]
+    return replace(patch, backups=backups, fingerprints=fingerprints)
 
 
 def to_json(patch: PatchRecord, complete: bool) -> dict:
@@ -135,21 +176,44 @@ def to_json(patch: PatchRecord, complete: bool) -> dict:
         "backups": [{"original": b.original, "backup": b.backup} for b in patch.backups],
         "created_dirs": list(patch.created_dirs),
         "owned_dirs": list(patch.owned_dirs),
+        **({"fingerprints": patch.fingerprints} if patch.fingerprints else {}),
     }
+
+
+def _relative(name: str) -> bool:
+    if not isinstance(name, str) or not name or "\0" in name:
+        return False
+    path = PurePosixPath(name)
+    return bool(path.parts) and not path.is_absolute() and ".." not in path.parts and str(path) == name
 
 
 def parse(marker: dict) -> PatchRecord | None:
     """The record in a marker; None for one with no record that reads: the original Decky Framegen's, or damaged."""
-    if marker.get("format") != FORMAT:
+    if marker.get("format") != FORMAT or not isinstance(marker.get("complete", True), bool):
         return None
     try:
-        return PatchRecord(
-            tuple(Placed(str(p["path"]), None if p["sha256"] is None else str(p["sha256"])) for p in marker["placed"]),
-            tuple(Backup(str(b["original"]), str(b["backup"])) for b in marker["backups"]),
-            tuple(str(d) for d in marker["created_dirs"]),
-            # Records from before libraries own no directory whole.
-            tuple(str(d) for d in marker.get("owned_dirs", [])),
+        if not all(isinstance(marker.get(key, []), list) for key in ("placed", "backups", "created_dirs", "owned_dirs")):
+            return None
+        patch = PatchRecord(
+            tuple(Placed(p["path"], p["sha256"]) for p in marker["placed"]),
+            tuple(Backup(b["original"], b["backup"]) for b in marker["backups"]),
+            tuple(marker["created_dirs"]),
+            tuple(marker.get("owned_dirs", [])),
+            marker.get("fingerprints", {}),
         )
+        if any(b.backup != b.original + BACKUP_SUFFIX for b in patch.backups):
+            return None
+        if any(p.sha256 is not None and (not isinstance(p.sha256, str) or not p.sha256) for p in patch.placed):
+            return None
+        if not isinstance(patch.fingerprints, dict) or not all(isinstance(v, str) and v for v in patch.fingerprints.values()):
+            return None
+        names = [p.path for p in patch.placed] + [b.backup for b in patch.backups]
+        if len(set(names)) != len(names) or not set(patch.fingerprints) <= set(names):
+            return None
+        paths = (*names, *(b.original for b in patch.backups), *patch.created_dirs, *patch.owned_dirs)
+        if not all(_relative(path) for path in paths) or {bundle.MARKER_FILENAME, bundle.UPSTREAM_MARKER_FILENAME} & set(paths):
+            return None
+        return patch
     except (KeyError, TypeError):
         return None
 
@@ -173,7 +237,7 @@ def state_of(name: str, marker: dict) -> str:
     """What a game's marker says: a record that reads goes by itself, whatever the file is called (a few early builds
     wrote theirs under the original's name, FRAMEGEN_PATCH, and it undoes their patch exactly); with none, the
     original Decky Framegen's marker is UPSTREAM, undone by a reset, and the plugin's own is DAMAGED."""
-    if parse(marker) is None and name == bundle.UPSTREAM_MARKER_FILENAME:
+    if name == bundle.UPSTREAM_MARKER_FILENAME and "format" not in marker:
         return UPSTREAM
     return state(marker)
 
@@ -181,6 +245,17 @@ def state_of(name: str, marker: dict) -> str:
 def placed_by(patch: PatchRecord | None, path: str) -> bool:
     """Whether a recorded patch placed `path` (a file the directory had before is someone else's)."""
     return patch is not None and any(item.path == path for item in patch.placed)
+
+
+def editable_ini(patch: PatchRecord | None, complete: bool, current: dict[str, str | None]) -> bool:
+    """A missing backup may mean the INI is still (or already again) the user's original."""
+    content = current.get(INI_FILENAME)
+    if not patch or not complete or not content or content.startswith(LINK_PREFIX) or not placed_by(patch, INI_FILENAME):
+        return False
+    return all(
+        current.get(b.backup) and current[b.backup] == patch.fingerprints.get(b.backup, current[b.backup])
+        for b in patch.backups if b.original == INI_FILENAME
+    )
 
 
 def intact(patch: PatchRecord, current: dict[str, str | None]) -> bool:
@@ -229,7 +304,7 @@ def _someone_elses(item: Placed | None, there: str | None) -> bool:
     if item is None:
         return True
     if item.sha256 is None:
-        return False
+        return there.startswith(LINK_PREFIX)
     if there == FILE:
         return item.sha256.startswith(LINK_PREFIX)
     return there != item.sha256
@@ -256,29 +331,48 @@ def covers(patch: PatchRecord, paths: frozenset[str]) -> bool:
 
 
 def plan_unpatch(
-    patch: PatchRecord, current: dict[str, str | None], keep: frozenset[str] = frozenset(), marker: str = bundle.MARKER_FILENAME
+    patch: PatchRecord, current: dict[str, str | None], keep: frozenset[str] = frozenset(),
+    marker: str | None = bundle.MARKER_FILENAME, *, incomplete: bool = False,
 ) -> tuple[Operation | RemoveDirIfEmpty, ...]:
-    """Undo a recorded patch. `current` maps every placed path and backup still present to its sha256 now.
-    Directories the patch owns go whole, with what their programs wrote into them since.
-
-    A placed file someone replaced since stays when nothing was backed up for it. When something was,
-    the backup comes back over it: Unpatch returns the directory to how it was before the patch, and
-    a file put over a patched one after patching is its owner's to keep track of.
-    `keep` names placed files to leave where they are, for a repatch that carries them over. `marker` is the file
-    the record is in, taken last.
-    """
+    """Undo only verified placements. An interrupted move may still have the original in place.
+    A repatch (marker=None) keeps the record until its replacement has been published."""
     operations: list[Operation | RemoveDirIfEmpty] = []
-    backed_up = {backup.original for backup in patch.backups if backup.backup in current}
-    for item in patch.placed:
-        if item.path not in current or item.path in keep:
-            continue
-        if _someone_elses(item, current[item.path]) and item.path not in backed_up:
-            continue
-        operations.append(DeleteFile(item.path))
+    placed = {item.path: item for item in patch.placed}
+    protected = set()
+    restores = []
     for backup in patch.backups:
-        if backup.backup in current:
-            operations.append(Move(backup.backup, backup.original))
-    operations += [RemoveTree(path) for path in patch.owned_dirs]
+        name, saved = backup.original, backup.backup
+        original = patch.fingerprints.get(saved)
+        if saved not in current:
+            # Before the backup step, or after a restore. Even the bytes may match the patch's.
+            here = current.get(name)
+            if original == here or ((incomplete or original is None) and not (here or "").startswith(LINK_PREFIX)):
+                protected.add(name)
+            continue
+        if (original is not None and current[saved] != original) or _someone_elses(placed.get(name), current.get(name)):
+            raise PlanError(f"Check {name} and {saved}. One has changed. Both files were kept.")
+        if name not in keep:
+            restores.append(Move(saved, name))
+    for item in patch.placed:
+        name = item.path
+        if name not in current or name in protected:
+            continue
+        if _someone_elses(item, current[name]):
+            if (current[name] or "").startswith(LINK_PREFIX):
+                raise PlanError(f"The link at {name} has changed. Check its target before continuing.")
+            continue
+        if name in keep:
+            continue
+        if item.sha256 is None and current[name] != patch.fingerprints.get(name):
+            if marker is None or any(move.destination == name for move in restores):
+                destination = name + SAVED_SUFFIX
+                if destination in current:
+                    raise PlanError(f"Cannot move {name} over {destination}. Both files were kept.")
+                operations.append(Move(name, destination))
+            continue
+        operations.append(DeleteFile(name))
+    operations += restores
     operations += [RemoveDirIfEmpty(path) for path in patch.created_dirs]
-    operations.append(DeleteFile(marker))
+    if marker is not None:
+        operations.append(DeleteFile(marker))
     return tuple(operations)
