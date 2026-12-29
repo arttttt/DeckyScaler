@@ -95,3 +95,36 @@ def source_state(route: Route, discovery: launch_target.Discovery) -> str:
     if here:
         return "conflict"
     return "unlisted" if game.instance in discovery.read_instances else "unavailable"
+
+
+def relevant(appid: str, candidates: tuple[launch_target.Candidate, ...], bound: tuple[Route, ...]) -> bool:
+    """Keep the former folder visible when a shortcut, install or EXE has moved."""
+    if not appid or any(route.game.appid == appid for route in bound):
+        return True
+    for candidate in candidates:
+        for route in bound:
+            game = route.game
+            if route.directory == PurePosixPath(candidate.exe).parent or (
+                game.source == candidate.source and game.instance == candidate.instance and game.game_id == candidate.game_id
+            ):
+                return True
+    return False
+
+
+def for_action(request: dict, selected: Route | None, details: dict | None) -> tuple[Route, ...]:
+    """A discovered game can start a patch or join one. Only the folder's record can request a repatch."""
+    action = request.get("action")
+    if details is None:
+        if action != "patch" or selected is None:
+            raise PlanError("Select an installed game to start a new patch.")
+        return (selected,)
+    bound = owned_routes(details)
+    if selected is not None:
+        if action != "bind":
+            raise PlanError("This folder is already patched. Bind the launch to share its existing files.")
+        return bind(bound, selected, details, request.get("dllName", ""), request.get("versionId", ""))
+    if action == "unbind":
+        return unbind(bound, request.get("id", ""))
+    if action not in ("patch", "unpatch"):
+        raise PlanError("Select a launch to bind to this patch.")
+    return bound

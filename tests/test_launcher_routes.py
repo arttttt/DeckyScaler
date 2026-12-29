@@ -53,3 +53,22 @@ def test_another_game_at_the_same_path_is_not_an_unavailable_source():
     assert routes.source_state(FIRST, Discovery(read_instances=("/local",))) == "unlisted"
     assert routes.source_state(FIRST, Discovery((replace(GAME, game_id="B"),))) == "conflict"
     assert routes.source_state(FIRST, Discovery((GAME,))) == "ready"
+
+
+def test_shortcut_filter_keeps_the_old_folder_when_the_id_or_installation_changes():
+    moved = replace(GAME, install="/new", exe="/new/Game.exe", appid="13")
+    assert routes.relevant("13", (moved,), (FIRST,))
+    assert routes.relevant("12", (), (FIRST,))
+    assert routes.relevant("13", (replace(GAME, source="lutris"),), (FIRST,))
+    assert not routes.relevant("13", (replace(moved, instance="/other"),), (FIRST,))
+
+
+def test_a_new_launch_cannot_start_a_shared_repatch():
+    request = {"action": "patch"}
+    assert routes.for_action(request, FIRST, None) == (FIRST,)
+    assert routes.for_action(request, None, PATCH) == (FIRST,)
+    assert routes.for_action({"action": "bind"}, FIRST, PATCH) == (FIRST,)
+    with pytest.raises(PlanError, match="already patched"):
+        routes.for_action(request, FIRST, PATCH)
+    with pytest.raises(PlanError):
+        routes.for_action(request, None, None)
