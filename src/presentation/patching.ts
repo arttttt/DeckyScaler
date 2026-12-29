@@ -251,6 +251,12 @@ export const gamePickerView = (
 /** A game page's title: the game's name once its status has said it. */
 export const gamePageTitle = (status: GameStatus | null): string => status?.name ?? "Loading…";
 
+/** Steam still names a known game whose drive is absent. Only an unknown app needs launcher discovery. */
+export const gamePageKind = (status: GameStatus | null) => {
+  if (!status) return "loading";
+  return status.status === "success" && status.install_found === false && !status.name ? "shortcut" : "steam";
+};
+
 /** The game the panel shows once the games are listed: the one picked last while it is still installed,
  *  else the first; "" when there are none. */
 export const gameToShow = (games: { appid: string }[], lastPicked: string): string =>

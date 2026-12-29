@@ -22,7 +22,7 @@ export const ACTION: Record<LauncherRequest["action"], string> = {
   unpatch: "Unpatch",
   cleanup: "Clean up remaining files",
   forget: "Forget patch",
-  recover: "Recover patch record",
+  recover: "Update patch record",
   relink: "Update patch location",
 };
 

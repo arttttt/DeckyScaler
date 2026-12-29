@@ -1,17 +1,17 @@
 import type { AwayGame, InstalledLibrary, PatchedGame, PatchedGames } from "../api";
 import { CHANGED_VERSION, EARLIER_FSR4, WRAPPER_ROUTE, lostBackups, proxyTakenBack } from "./patching";
 import { versionLabel } from "./releases";
+import { FORGET_WARNING } from "./launcherPatch";
 
 export type GameRowView = {
   key: string;
   title: string;
   lines: string[];
-  /** A Steam game opens its page, which patches and unpatches it; a directory patched by path is
-   *  unpatched here, having no page; a game on a drive that isn't mounted can only be forgotten. */
   action:
     | { kind: "open"; appid: string; label: string }
     | { kind: "unpatch"; directory: string; label: string }
-    | { kind: "forget"; directory: string; label: string };
+    | { kind: "review"; request: { action: "forget" | "recover"; directory: string }; label: string }
+    | { kind: "blocked"; label?: never };
 };
 
 export type GamesPageView =
@@ -58,22 +58,26 @@ const row = (game: PatchedGame, library: InstalledLibrary | null): GameRowView =
   };
 };
 
-const awayRow = (game: AwayGame): GameRowView => ({
-  key: game.directory,
-  title: game.name,
-  lines: [
-    "On a drive that isn't mounted: put it back in to see its patch.",
-    "Forget it if the drive won't be back, so its OptiScaler version can be removed.",
-  ],
-  action: { kind: "forget", directory: game.directory, label: "Forget" },
-});
+const awayRow = (game: AwayGame): GameRowView => {
+  const { directory, name, message, versions, can_finish, forgettable } = game;
+  const lines = [directory, message, versions.length ? `OptiScaler ${versions.join(", ")}` : "Unknown OptiScaler version."];
+  const row = { key: directory, title: name, lines };
+  if (can_finish) {
+    return { ...row, action: { kind: "review", request: { action: "recover", directory }, label: "Review interrupted patch" } };
+  }
+  if (forgettable) {
+    lines.push(FORGET_WARNING);
+    return { ...row, action: { kind: "review", request: { action: "forget", directory }, label: "Review removal from list" } };
+  }
+  return { ...row, action: { kind: "blocked" } };
+};
 
-/** The Games page: every game the plugin patched, those on a drive that isn't mounted last, or why there is nothing
- *  to list. */
+/** Launcher patches have their own shared controls and must never get the manual unpatch action. */
 export const gamesPageView = (answer: PatchedGames | null, library: InstalledLibrary | null): GamesPageView => {
   if (answer === null) return { kind: "message", message: "Loading…" };
   if (answer.status !== "success" || !answer.games) return { kind: "message", message: answer.message || "Couldn't list the patched games." };
-  const away = answer.away ?? [];
-  if (answer.games.length === 0 && away.length === 0) return { kind: "message", message: "No game is patched yet." };
-  return { kind: "ready", rows: [...answer.games.map((game) => row(game, library)), ...away.map(awayRow)] };
+  const games = answer.games.filter((game) => !game.launcher);
+  const away = (answer.away ?? []).filter((game) => !game.launcher);
+  if (!games.length && !away.length) return { kind: "message", message: "No Steam or manual patches yet." };
+  return { kind: "ready", rows: [...games.map((game) => row(game, library)), ...away.map(awayRow)] };
 };

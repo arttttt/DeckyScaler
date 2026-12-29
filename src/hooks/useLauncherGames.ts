@@ -1,16 +1,13 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { FileSelectionType, pickPath } from "../api/filePicker";
-import {
-  confirmLauncherAction, LauncherList, LauncherRequest, listLauncherGames, previewLauncherAction,
-} from "../api/launchers";
+import { LauncherList, LauncherRequest, listLauncherGames } from "../api/launchers";
 import { launcherActions, LauncherPage, launcherView } from "../presentation/launcherGames";
-import { launcherOutcome, launcherStep } from "../presentation/launcherPatch";
 import { BACKEND_DID_NOT_ANSWER } from "../presentation/words";
 import { safeAsyncOperation } from "../utils";
 import { useInstalledLibrary } from "./useInstalledLibrary";
 import { usePatchPickers } from "./usePatchPickers";
 import { usePathDefaults } from "./usePathDefaults";
-import { usePreview } from "./usePreview";
+import { useLauncherAction } from "./useLauncherAction";
 
 export const useLauncherGames = (page: LauncherPage, appid: string) => {
   const [search, setSearch] = useState({ prefix: "", appid });
@@ -25,7 +22,6 @@ export const useLauncherGames = (page: LauncherPage, appid: string) => {
   const pickers = usePatchPickers(library);
   const view = launcherView(page, list, selection, exe);
   const picked = pickers.forPatch(view.patch?.versionId, view.patch?.dllName);
-  const { start, ...review } = usePreview(JSON.stringify([view.selected, exe, view.configure && picked.patchWith]));
 
   useLayoutEffect(() => {
     let current = true;
@@ -52,16 +48,14 @@ export const useLauncherGames = (page: LauncherPage, appid: string) => {
     setMessage(result);
   };
 
+  const { review, onReview: preview } = useLauncherAction(
+    JSON.stringify([view.selected, exe, view.configure && picked.patchWith]),
+    setMessage,
+    (result) => reload(search.prefix, result),
+  );
   const onReview = (request: LauncherRequest) => {
     setMessage("");
-    void start(
-      async () => launcherStep(request, await previewLauncherAction(request)),
-      setMessage,
-      async (token, _, current) => {
-        const result = await safeAsyncOperation(() => confirmLauncherAction(request, token), "Confirm launcher changes");
-        if (current()) reload(search.prefix, launcherOutcome(result));
-      },
-    );
+    preview(request);
   };
 
   const onPick = async (kind: "exe" | "prefix" | "recover") => {

@@ -1,18 +1,12 @@
 import { ButtonItem, DropdownItem, Field, PanelSection, PanelSectionRow } from "@decky/ui";
 import { useLauncherGames } from "../hooks/useLauncherGames";
-import type { LauncherPage } from "../presentation/launcherGames";
 import { Confirmation } from "./Confirmation";
 import { multiline } from "./MultilineText";
 import { PatchPickers } from "./PatchPickers";
 
 type Props = { page: "shortcut"; appid: string } | { page: "advanced" | "games"; appid?: never };
 
-/** A new shortcut owns a fresh selection, file picker and preview. */
 export function LauncherGames({ page, appid = "" }: Props) {
-  return <LauncherSection key={appid || page} page={page} appid={appid} />;
-}
-
-function LauncherSection({ page, appid }: { page: LauncherPage; appid: string }) {
   const games = useLauncherGames(page, appid);
   const { view, busy, review } = games;
   return (

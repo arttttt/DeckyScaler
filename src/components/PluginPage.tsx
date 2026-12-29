@@ -7,6 +7,7 @@ import { ClipboardCommands } from "./ClipboardCommands";
 import { ManualPatchControls } from "./CustomPathOverride";
 import { DeveloperSection } from "./DeveloperSection";
 import { GamesPage } from "./GamesPage";
+import { LauncherGames } from "./LauncherGames";
 import { LibrariesSection } from "./LibrariesSection";
 import { LibrarySection } from "./LibrarySection";
 import { OptiScalerWiki } from "./OptiScalerWiki";
@@ -24,16 +25,19 @@ function AdvancedPage() {
   const pickers = usePatchPickers(library);
   const picked = pickers.forGame(null);
   return (
-    <PanelSection>
-      <PatchPickers pickers={pickers} picked={picked} />
-      <ManualPatchControls
-        ready={picked.patchWith.ready}
-        dllName={picked.patchWith.dllName}
-        patchWith={picked.patchWith.versionId}
-      />
-      <ClipboardCommands launch={picked.launch} />
-      <OptiScalerWiki />
-    </PanelSection>
+    <>
+      <LauncherGames page="advanced" />
+      <PanelSection title="Manual patch">
+        <PatchPickers pickers={pickers} picked={picked} />
+        <ManualPatchControls
+          ready={picked.patchWith.ready}
+          dllName={picked.patchWith.dllName}
+          patchWith={picked.patchWith.versionId}
+        />
+        <ClipboardCommands launch={picked.launch} />
+        <OptiScalerWiki />
+      </PanelSection>
+    </>
   );
 }
 
