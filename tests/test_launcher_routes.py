@@ -72,3 +72,21 @@ def test_a_new_launch_cannot_start_a_shared_repatch():
         routes.for_action(request, FIRST, PATCH)
     with pytest.raises(PlanError):
         routes.for_action(request, None, None)
+
+
+def test_refreshing_the_same_shared_binary_covers_other_profiles_but_never_a_new_owner():
+    second = replace(FIRST, game=replace(GAME, profile="2"))
+    updated = replace(FIRST, sha256="2" * 64)
+    shared = routes.bind((FIRST, second), updated, PATCH, "", "")
+    assert [route.sha256 for route in shared] == [updated.sha256, updated.sha256]
+    different = replace(updated, game=replace(GAME, game_id="B"))
+    assert routes.bind((FIRST,), different, PATCH, "", "") == (FIRST, different)
+
+
+def test_unknown_proxy_or_a_version_outside_the_library_never_produces_launch_guidance():
+    assert routes.patch_options("strange.dll", "../outside") == ("", "")
+    details = {**PATCH, "format": 2, "placed": [], "backups": [], "created_dirs": [], "target_dir": "/games/A"}
+    assert routes.recorded_patch(details, (FIRST,))
+    for fields in ({"target_dir": "/other"}, {"dll_name": []}, {"optiscaler_version": "../v1"}):
+        with pytest.raises(PlanError):
+            routes.recorded_patch({**details, **fields}, (FIRST,))

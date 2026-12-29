@@ -7,7 +7,7 @@ import json
 from dataclasses import asdict, dataclass, replace
 from pathlib import PurePosixPath
 
-from . import launch_target, marker
+from . import bundle, launch_target, marker, patch_record
 from .patch_plan import PlanError
 
 
@@ -67,13 +67,34 @@ def owned_routes(details: dict) -> tuple[Route, ...]:
     return read_routes(details["launcher"])
 
 
+def patch_options(dll: str, version: str) -> tuple[str, str]:
+    proxy = dll if isinstance(dll, str) and dll in bundle.VALID_DLL_NAMES else ""
+    valid = isinstance(version, str) and PurePosixPath(version).name == version and not version.startswith(".")
+    return proxy, version if valid else ""
+
+
+def recorded_patch(details: dict, bound: tuple[Route, ...]) -> patch_record.PatchRecord:
+    record = patch_record.parse(details)
+    dll, version = patch_options(details.get("dll_name", ""), details.get("optiscaler_version", ""))
+    if record is None or details.get("target_dir") != str(bound[0].directory) or not dll or not version:
+        raise PlanError("This patch record is damaged. Check the original folder.")
+    return record
+
+
 def bind(routes: tuple[Route, ...], route: Route, details: dict, dll: str, version: str) -> tuple[Route, ...]:
     """Sharing is explicit. Never switch the other launches to a different patch when binding."""
     if (dll and dll != details.get("dll_name")) or (version and version != details.get("optiscaler_version")):
         raise PlanError("All launches in this folder share one proxy, version and settings file. Choose the existing patch.")
     if route.directory != routes[0].directory:
         raise PlanError("Choose an EXE beside the existing patch.")
-    return tuple(old for old in routes if not old.matches(route.game)) + (route,)
+    # One updated EXE can be shared by several profiles. Refresh its digest only
+    # when the selected installation already used this file before the update.
+    refresh = any(old.game.exe == route.game.exe and old.game.game_id == route.game.game_id
+                  and old.game.instance == route.game.instance for old in routes)
+    return tuple(
+        replace(old, sha256=route.sha256) if refresh and old.game.exe == route.game.exe else old
+        for old in routes if not old.matches(route.game)
+    ) + (route,)
 
 
 def unbind(routes: tuple[Route, ...], selected: str) -> tuple[Route, ...]:
@@ -125,6 +146,6 @@ def for_action(request: dict, selected: Route | None, details: dict | None) -> t
         return bind(bound, selected, details, request.get("dllName", ""), request.get("versionId", ""))
     if action == "unbind":
         return unbind(bound, request.get("id", ""))
-    if action not in ("patch", "unpatch"):
+    if action not in ("patch", "unpatch", "cleanup"):
         raise PlanError("Select a launch to bind to this patch.")
     return bound
