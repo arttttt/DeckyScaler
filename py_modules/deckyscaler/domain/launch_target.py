@@ -63,7 +63,7 @@ def launcher_command(args: list[str]) -> bool:
     for arg in args:
         path = arg.lower().replace("\\", "/").strip("'\"")
         name = posixpath.basename(path)
-        if store_path(path) or name in ("lutris", lutris.FLATPAK.lower(), "heroic", heroic.FLATPAK):
+        if store_path(path) or heroic.native_client(name) or name in ("lutris", lutris.FLATPAK.lower(), heroic.FLATPAK):
             return True
         if any(token in path for token in ("lutris:", "heroic:", "com.epicgames.launcher:", EPIC_CLIENT)):
             return True

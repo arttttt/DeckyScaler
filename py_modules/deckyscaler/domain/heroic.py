@@ -22,6 +22,10 @@ def valid_id(value: str) -> bool:
     return bool(re.fullmatch(r"[\w.-]+", value)) and value not in (".", "..")
 
 
+def native_client(name: str) -> bool:
+    return name == "heroic" or (name.startswith("heroic") and name.endswith(".appimage"))
+
+
 def launch(command: list[str]) -> Launch | None:
     if not command:
         return None
@@ -30,7 +34,7 @@ def launch(command: list[str]) -> Launch | None:
     if flatpak:
         if command[1:3] != ["run", FLATPAK]:
             return None
-    elif exe != "heroic" and not (exe.startswith("heroic") and exe.endswith(".appimage")):
+    elif not native_client(exe):
         return None
     args = [arg for arg in command[3 if flatpak else 1:] if arg not in ("--no-gui", "--no-sandbox")]
     if len(args) != 1:

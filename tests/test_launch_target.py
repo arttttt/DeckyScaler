@@ -83,6 +83,7 @@ def test_discovery_deduplicates_only_identical_routes():
     ["lutris", "lutris:rungameid/7/custom"], ["lutris", "lutris:rungameid/7/store"],
     ["lutris", "lutris:rungameid/7/empty"],
     ["sh", "-c", "lutris lutris:rungameid/7"], ["heroic", "heroic://launch/Quail"],
+    ["/virtual/Heroic-2.22.AppImage", "--no-gui"],
     ["proton", "run", "/Games/EpicGamesLauncher.EXE"], ["wine", "com.epicgames.launcher://apps/X"],
 ])
 def test_unknown_launchers_and_store_commands_never_use_steam_fallback(command, fake_lutris, home):
