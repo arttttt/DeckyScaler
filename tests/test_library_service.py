@@ -84,6 +84,8 @@ def test_a_version_keeps_the_files_it_was_unpacked_with():
     old = {key: value for key, value in data.items() if key != "files"}  # installed before the list was kept
     assert library.parse_entry(old) == installed_entry()
     assert library.parse_entry({**data, "files": "not a list"}).files is None
+    assert library.parse_entry({**data, "checksums": []}) is None
+    assert library.parse_entry({key: value for key, value in data.items() if key != "checksums"}).checksums is None
 
 
 def test_a_version_without_a_list_lacks_one_and_gets_one_of_what_it_holds():
@@ -328,6 +330,34 @@ def test_a_version_that_lost_a_file_is_listed_as_incomplete_until_downloaded_aga
 
     assert world.library().reinstall(NEWEST)["status"] == "success"
     assert world.library().installed()["versions"][0]["incomplete"] is False
+
+
+def test_a_replaced_shared_dll_needs_repair_even_when_both_games_links_still_work(world, tmp_path, monkeypatch):
+    from deckyscaler.infrastructure import files
+
+    service = world.library()
+    assert service.install(library.NIGHTLY, NEWEST)["status"] == "success"
+    entry, = service.store.installed()
+    dll = service.store.version_dir(NEWEST) / "files" / "OptiScaler.dll"
+    links = [tmp_path / name / "dxgi.dll" for name in ("Game A", "Game B")]
+    for link in links:
+        link.parent.mkdir()
+        link.symlink_to(dll)
+    assert entry.checksums["OptiScaler.dll"] == sha256(b"opti")
+    assert not service.store.changed_files(entry)
+
+    reads, digest = [], files.sha256
+    monkeypatch.setattr(files, "sha256", lambda path: reads.append(path) or digest(path))
+    changed = dll.with_suffix(".new")
+    changed.write_bytes(b"edit")  # same size as the original
+    changed.replace(dll)
+    assert all(link.is_file() for link in links)
+    assert world.library().store.changed_files(entry) == {"OptiScaler.dll"}
+    assert world.library().installed()["versions"][0]["incomplete"]
+    assert reads == [dll]  # reuse unchanged checks across games and calls
+    assert service.reinstall(NEWEST)["status"] == "success"
+    assert not service.installed()["versions"][0]["incomplete"]
+    assert all(link.read_bytes() == b"opti" for link in links)
 
 
 def test_loading_gives_a_version_from_before_file_lists_one_and_a_file_it_loses_later_is_seen(plugin, plugin_home, monkeypatch):

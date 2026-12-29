@@ -7,7 +7,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
-from deckyscaler.domain import library, version_placement
+from deckyscaler.domain import library
 from deckyscaler.infrastructure import archive, processes
 from deckyscaler.infrastructure.files import files_under, sha256
 from deckyscaler.infrastructure.github_releases import Download, ListReleases, ReleasesUnavailable, Report
@@ -71,7 +71,7 @@ class Library:
         damaged = [library.damaged_json(name, self.store.size(name)) for name, _ in self.store.damaged()]
         return {
             "versions": [
-                library.choice_json(entry, sizes[entry.id], bool(version_placement.lost_files(entry, self.store.files_of(entry.id))))
+                library.choice_json(entry, sizes[entry.id], self.store.incomplete(entry))
                 for entry in entries
             ],
             "damaged": damaged,
@@ -148,6 +148,7 @@ class Library:
                 if missing:
                     return _error(f"The {version_id} archive lacks {', '.join(sorted(missing))}; not added.")
                 installed = library.entry(version, datetime.now(timezone.utc).isoformat(), unpacked)
+                installed = self.store.verified_entry(stage, installed)
                 if replacing and version_id not in self.store.listed():
                     return _error(f"{version_id} was removed while it downloaded again: download it to add it back.")
                 (self.store.replace if replacing else self.store.commit)(stage, installed)

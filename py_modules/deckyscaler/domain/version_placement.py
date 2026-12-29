@@ -63,9 +63,22 @@ def lost_files(installed: Installed, present: frozenset[str]) -> frozenset[str]:
     """The files a game gets from a version (`is_for_the_game`) that it was unpacked with and are gone from it now
     (`present`): it is incomplete, and downloading it again brings them back. A lost licence or note is no loss to
     a game. Nothing for a version that keeps no list."""
-    if installed.files is None:
+    return frozenset(game_files(installed)) - present
+
+
+def game_files(installed: Installed) -> tuple[str, ...]:
+    """Files to fingerprint when installing or checking a shared version."""
+    return tuple(path for path in installed.files or () if is_for_the_game(path))
+
+
+def changed_files(installed: Installed, observed: dict[str, str | None]) -> frozenset[str]:
+    """A missing file is already reported separately. An unreadable or replaced file needs the same repair."""
+    if installed.checksums is None:
         return frozenset()
-    return frozenset(path for path in installed.files if path not in present and is_for_the_game(path))
+    return frozenset(
+        name for name, digest in observed.items()
+        if digest is None or installed.checksums.get(name) != digest
+    )
 
 
 def placed_every_file(patch: PatchRecord, version_files: frozenset[str]) -> bool:
