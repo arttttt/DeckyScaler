@@ -22,6 +22,12 @@ def using(plugin, version_id: str) -> list[str]:
     return [g["name"] for g in run(plugin.patched_games())["games"] if g["version_id"] == version_id]
 
 
+def forget(plugin, directory: str) -> dict:
+    request = {"action": "forget", "directory": directory}
+    preview = run(plugin.preview_launcher_action(request))
+    return run(plugin.confirm_launcher_action(request, preview["token"])) if preview["ok"] else preview
+
+
 _ADD_FROM_A_PROCESS = """
 import sys
 from pathlib import Path
@@ -58,7 +64,7 @@ def test_losing_the_marker_does_not_release_a_live_link(plugin, plugin_home, tmp
     (game / "DECKYSCALER_PATCH").unlink()  # e.g. the user deleted the game's files
 
     assert using(plugin, STABLE) == []
-    assert run(plugin.forget_patched(str(game)))["status"] == "error"
+    assert not forget(plugin, str(game))["ok"]
     assert run(plugin.library_remove(STABLE))["status"] == "error"
     assert (game / "dxgi.dll").is_file()
 
@@ -99,7 +105,7 @@ def test_a_game_on_a_card_taken_out_stays_indexed_and_keeps_its_version(plugin, 
     shutil.rmtree(game)  # deleted from the card while it is in
     assert using(plugin, STABLE) == []
     assert run(plugin.library_remove(STABLE))["status"] == "error"  # indistinguishable from a move
-    assert run(plugin.forget_patched(str(game)))["status"] == "success"
+    assert forget(plugin, str(game))["ok"]
     assert str(game) not in indexed()
 
 
@@ -154,8 +160,8 @@ def test_a_game_on_a_card_that_wont_be_back_is_forgotten_and_its_version_can_go(
     away = str(media.base / "deck" / "SD" / "Games" / "Card Game")  # nothing mounted: the card is out
     (plugin_home / "patched.json").write_text(json.dumps({**json.loads((plugin_home / "patched.json").read_text()), away: "Card Game"}))
 
-    assert run(plugin.forget_patched(str(here)))["status"] == "error"
-    assert run(plugin.forget_patched(away)) == {"status": "success", "message": "Card Game is forgotten."}
+    assert not forget(plugin, str(here))["ok"]
+    assert forget(plugin, away)["ok"]
 
     assert run(plugin.patched_games())["away"] == []
     assert using(plugin, NIGHTLY) == [str(here)]  # the game that is there stays
