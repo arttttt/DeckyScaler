@@ -7,7 +7,7 @@ import json
 from dataclasses import asdict, dataclass, replace
 from pathlib import PurePosixPath
 
-from . import bundle, launch_target, marker, patch_record
+from . import bundle, launch_target, patch_record
 from .patch_plan import PlanError
 
 
@@ -62,9 +62,8 @@ def read_routes(data: dict) -> tuple[Route, ...]:
 
 
 def owned_routes(details: dict) -> tuple[Route, ...]:
-    if details.get("appid") or marker.through_wrapper(details) or "launcher" not in details:
-        raise PlanError("This folder already has a Steam, wrapper or manual patch. Manage it where it was created.")
-    return read_routes(details["launcher"])
+    patch_record.check_owner(details, None, details.get("launcher", {}))
+    return read_routes(details.get("launcher", {}))
 
 
 def patch_options(dll: str, version: str) -> tuple[str, str]:
