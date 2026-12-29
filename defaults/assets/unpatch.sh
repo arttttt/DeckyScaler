@@ -5,7 +5,8 @@
 # only launches the game. Running the game once is enough; the launch option can
 # be removed afterwards.
 
-set -x
+# Launch arguments can include a store sign-in code.
+set +x
 exec > >(tee -i /tmp/deckyscaler-unpatch.log) 2>&1
 
 error_exit() {

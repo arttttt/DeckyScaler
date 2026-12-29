@@ -126,6 +126,16 @@ def test_launch_mode_patches_then_starts_the_game_with_overrides(wrapper, tmp_pa
     scenario("wrapper_launch_mode", game, [("launch", launched)])
 
 
+def test_store_arguments_reach_the_game_without_being_logged(wrapper, tmp_path):
+    game = make_game_dir(tmp_path / "games" / "Store Game")
+    argument = "-AUTH_PASSWORD=example-exchange-code"
+    for script in ("patch", "unpatch"):
+        result = wrapper.run(script, str(wrapper.tools / "launch-recorder"), str(game / "Game.exe"), argument)
+        assert result["exit_code"] == 0
+        assert f"arg={argument}" in result["game_launched_with"]
+        assert "example-exchange-code" not in (tmp_path / "wrapper.log").read_text()
+
+
 def test_game_shipped_files_across_patch_and_uninstall(wrapper, tmp_path):
     shipped = {
         name: game_file(name)
