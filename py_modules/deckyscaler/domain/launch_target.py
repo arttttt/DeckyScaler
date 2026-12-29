@@ -11,7 +11,7 @@ import posixpath
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from . import heroic, lutris
+from . import epic, heroic, lutris
 
 
 @dataclass(frozen=True)
@@ -50,12 +50,9 @@ class Discovery:
         )
 
 
-EPIC_CLIENT = "epicgameslauncher.exe"
-
-
 def store_path(path: str) -> bool:
     path = path.lower().replace("\\", "/").strip("'\"")
-    return "epic games/launcher/" in path + "/" or posixpath.basename(path) in (EPIC_CLIENT, "epicwebhelper.exe")
+    return "epic games/launcher/" in path + "/" or posixpath.basename(path) in (epic.CLIENT, "epicwebhelper.exe")
 
 
 def launcher_command(args: list[str]) -> bool:
@@ -65,7 +62,7 @@ def launcher_command(args: list[str]) -> bool:
         name = posixpath.basename(path)
         if store_path(path) or heroic.native_client(name) or name in ("lutris", lutris.FLATPAK.lower(), heroic.FLATPAK):
             return True
-        if any(token in path for token in ("lutris:", "heroic:", "com.epicgames.launcher:", EPIC_CLIENT)):
+        if any(token in path for token in ("lutris:", "heroic:", epic.PROTOCOL, epic.CLIENT)):
             return True
     return False
 

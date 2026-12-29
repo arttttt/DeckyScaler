@@ -6,7 +6,8 @@ import json
 import os
 from pathlib import Path
 
-from deckyscaler.domain.launch_target import EPIC_CLIENT, game_executable, store_path
+from deckyscaler.domain import epic
+from deckyscaler.domain.launch_target import game_executable, store_path
 
 
 def read_object(path: Path) -> dict:
@@ -18,7 +19,7 @@ def read_object(path: Path) -> dict:
 
 
 def store_directory(directory: Path) -> bool:
-    return store_path(str(directory)) or any(child.name.lower() == EPIC_CLIENT for child in directory.iterdir())
+    return store_path(str(directory)) or any(child.name.lower() == epic.CLIENT for child in directory.iterdir())
 
 
 def verified_exe(install: str, exe: str) -> Path | None:
