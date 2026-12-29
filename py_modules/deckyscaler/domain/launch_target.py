@@ -49,6 +49,7 @@ def game_executable(install: PurePosixPath, exe: PurePosixPath) -> bool:
         and install in exe.parents
         and ".." not in exe.parts
         and exe.suffix.lower() == ".exe"
+        and exe.stem.lower() not in ("heroic", "epicwebhelper", "crashreportclient")
         and not exe.stem.lower().endswith(("launcher", "launcherservice", "bootstrapper"))
         and "epic games/launcher/" not in str(exe).lower()
     )

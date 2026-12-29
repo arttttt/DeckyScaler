@@ -9,10 +9,9 @@ from deckyscaler.domain.launch_target import Candidate, Discovery
 from deckyscaler.infrastructure.launcher_files import read_object, verified_exe
 
 
-def _settings(root: Path, game_id: str) -> dict:
-    path = root / "GamesConfig" / f"{game_id}.json"
+def _settings(path: Path, key: str) -> dict:
     try:
-        settings = read_object(path).get(game_id)
+        settings = read_object(path).get(key)
     except FileNotFoundError:
         return {}
     if not isinstance(settings, dict):
@@ -28,6 +27,7 @@ def games(home: Path, launch: heroic.Launch | None = None) -> Discovery:
             continue
         try:
             installed = read_object(root / "legendaryConfig" / "legendary" / "installed.json")
+            defaults = _settings(root / "config.json", "defaultSettings")
         except (OSError, ValueError, RecursionError) as exc:
             if not launch and isinstance(exc, FileNotFoundError) and not root.exists():
                 continue
@@ -42,16 +42,18 @@ def games(home: Path, launch: heroic.Launch | None = None) -> Discovery:
                     issues.append("Heroic could not identify an installed Windows game.")
                 continue
             try:
-                settings = _settings(root, game_id)
+                settings = defaults | _settings(root / "GamesConfig" / f"{game_id}.json", game_id)
                 install = game.get("install_path")
                 exe = verified_exe(install, heroic.executable(game, settings, launch.alternate if launch else ""))
                 if exe is None:
                     issues.append(f"Choose a valid game executable inside the Heroic installation of {game_id}.")
                     continue
-                title, prefix = game.get("title"), settings.get("winePrefix")
+                title, prefix = game.get("title"), settings.get("winePrefix", "")
+                if not isinstance(prefix, str):
+                    raise ValueError("Invalid Heroic prefix")
                 candidates.append(Candidate(
                     "heroic", str(root), game_id, title if isinstance(title, str) and title else game_id,
-                    str(Path(install).resolve(strict=True)), str(exe), prefix if isinstance(prefix, str) else "",
+                    str(Path(install).resolve(strict=True)), str(exe), prefix.replace("~", str(home), 1),
                 ))
             except (OSError, RuntimeError, ValueError):
                 issues.append(f"Could not read the installation or settings for {game_id} in Heroic.")

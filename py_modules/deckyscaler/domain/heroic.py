@@ -67,4 +67,9 @@ def windows_game(game_id: str, game: dict) -> bool:
 
 def executable(game: dict, settings: dict, alternate: str) -> str:
     """A bad override must never silently select the default executable instead."""
-    return alternate or settings.get("targetExe") or game.get("executable", "")
+    override = alternate or settings.get("targetExe", "")
+    if not isinstance(override, str):
+        return ""
+    # Legendary strips leading separators only from the manifest's executable.
+    main = game.get("executable", "")
+    return override or (main.replace("\\", "/").lstrip("/") if isinstance(main, str) else "")

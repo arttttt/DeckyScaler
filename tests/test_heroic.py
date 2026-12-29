@@ -40,12 +40,16 @@ def test_windows_game_and_launch_override_precedence():
     assert heroic.executable(game, settings, "Launch.exe") == "Launch.exe"
     assert heroic.executable(game, settings, "") == "Settings.exe"
     assert heroic.executable(game, {}, "") == "Main.exe"
+    assert heroic.executable({"executable": "/Bin/Game.exe"}, {}, "") == "Bin/Game.exe"
+    assert heroic.executable(game, {"targetExe": False}, "") == ""
+    assert heroic.executable(game, {"targetExe": []}, "") == ""
 
 
 def test_game_executable_excludes_store_paths_and_helpers():
     root = Path("/games")
     assert launch_target.game_executable(root, root / "Bin/Game.EXE")
-    for path in ("../Game.exe", "/other/Game.exe", "Launcher.exe", "Epic Games/Launcher/Bin/Game.exe", "game.sh"):
+    for path in ("../Game.exe", "/other/Game.exe", "Launcher.exe", "Epic Games/Launcher/Bin/Game.exe", "game.sh",
+                 "EpicWebHelper.exe", "Heroic.exe", "CrashReportClient.exe"):
         assert not launch_target.game_executable(root, root / path)
 
 
@@ -92,7 +96,8 @@ def test_shortcuts_keep_profiles_separate_and_never_switch_heroic_instances(home
 def test_shortcut_override_and_missing_or_escaping_exe_never_fall_back(home):
     root, folder = library(home)
     alternate = write(folder / "Alternate.exe", b"")
-    write(root / "GamesConfig/Quail.json", b'{"Quail":{"targetExe":"Alternate.exe","winePrefix":"/wine"}}')
+    write(root / "config.json", b'{"defaultSettings":{"targetExe":"Alternate.exe","winePrefix":"~/default"}}')
+    write(root / "GamesConfig/Quail.json", b'{"Quail":{"winePrefix":"/wine"}}')
     game, = discovery(home).candidates
     assert game.exe == str(alternate.resolve()) and game.prefix == "/wine"
     shortcut(home, "11", "heroic", URL + "&altExe=Bin%2FGame.exe")
