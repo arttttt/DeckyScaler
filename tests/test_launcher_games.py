@@ -211,6 +211,18 @@ def test_a_lost_index_is_recovered_only_by_confirmation_and_links_alone_never_au
     assert (game_dir / "dxgi.dll").is_symlink()
 
 
+def test_reviewing_an_alternate_exe_directory_protects_its_version_without_registering_it(games, game_dir, plugin_home):
+    exe = write(game_dir / "Bin/DX12.exe", b"alternate")
+    confirmed(games, {**selection(games), "exe": str(exe)})
+    folder = game_dir.rename(game_dir.with_name("Moved")) / "Bin"
+    index = plugin_home / "patched.json"
+    index.unlink()
+    request = {"action": "recover", "directory": str(folder)}
+    assert games.preview(request)["ok"]
+    assert Patcher(games.home).games_using(NIGHTLY).unresolved
+    assert not index.exists()
+
+
 def test_forgetting_a_missing_folder_requires_that_it_is_still_gone(games, game_dir):
     confirmed(games, selection(games))
     moved = game_dir.rename(game_dir.with_name("Elsewhere"))

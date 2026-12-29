@@ -74,6 +74,8 @@ class LauncherGames:
     def list_games(self, prefix: str = "", appid: str = "") -> dict:
         try:
             found = game_locator.discovery(self.home, prefix=prefix, appid=appid)
+            if prefix or appid:
+                self.registry.seen_directories(Path(game.exe).parent for game in found.candidates)
             issues = list(found.issues)
             catalog = launcher_records.catalog(self.home, self.registry, found, prefix, appid, issues)
             patches = [{**self._patch_json(path, bound, dll, version), **state}
@@ -275,6 +277,9 @@ class LauncherGames:
     def preview(self, request: dict) -> dict:
         try:
             preview, _ = self._prepare(request)
+            if request["action"] != "forget":
+                # A manual selection can reveal a copy outside the launcher's default EXE folder.
+                self.registry.seen_directories([Path(preview["directory"])])
             return preview
         except (PlanError, OSError, ValueError, RuntimeError) as exc:
             return {"ok": False, "error": str(exc)}
