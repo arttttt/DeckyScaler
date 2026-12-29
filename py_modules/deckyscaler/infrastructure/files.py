@@ -6,8 +6,10 @@ import fcntl
 import filecmp
 import hashlib
 import json
+import os
 import shutil
 import tempfile
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -85,6 +87,32 @@ def locked(path: Path) -> Iterator[None]:
     with open(path, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+_held = threading.local()
+
+
+@contextmanager
+def mutation(plugin_home: Path) -> Iterator[None]:
+    """Serialize game and library mutations across plugin workers and wrapper processes.
+
+    Lock the stable directory inode, never a replaceable marker or index. Nested operations
+    on the same thread already hold the lock (a bulk change can itself repatch a game).
+    """
+    plugin_home.mkdir(parents=True, exist_ok=True)
+    key = (os.getpid(), plugin_home.resolve())
+    held = getattr(_held, "homes", set())
+    if key in held:
+        yield
+        return
+    descriptor = os.open(plugin_home, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        _held.homes = held | {key}
+        yield
+    finally:
+        _held.homes = held
+        os.close(descriptor)
 
 
 def read_text(path: Path) -> str:

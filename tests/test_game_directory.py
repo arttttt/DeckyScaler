@@ -1,11 +1,33 @@
 """Integration: executing plans on disk."""
 
+import subprocess
+import sys
+
 import pytest
 
 from conftest import write
 from deckyscaler.domain import patch_plan as plan
 from deckyscaler.domain import patch_record
-from deckyscaler.infrastructure import game_directory
+from deckyscaler.infrastructure import files, game_directory
+
+
+def test_nested_operations_hold_the_lock_against_another_process_until_the_outermost_returns(tmp_path):
+    probe = """
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_DIRECTORY)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(2)
+"""
+    def try_lock():
+        return subprocess.run([sys.executable, "-IB", "-c", probe, str(tmp_path)]).returncode
+
+    with files.mutation(tmp_path):
+        with files.mutation(tmp_path):
+            assert try_lock() == 2
+        assert try_lock() == 2
+    assert try_lock() == 0
 
 
 def test_execute_carries_out_every_operation_kind(tmp_path):
