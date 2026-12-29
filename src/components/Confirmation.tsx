@@ -1,6 +1,7 @@
 import { ConfirmModal, showModal } from "@decky/ui";
 import { useEffect } from "react";
 import type { ConfirmationView } from "../presentation/confirmation";
+import { multiline } from "./MultilineText";
 
 /** Shows the confirmation while there is one; renders nothing in the page itself. */
 export function Confirmation({
@@ -20,7 +21,7 @@ export function Confirmation({
         strDescription={
           <>
             {confirmation.lines.map((line, index) => (
-              <div key={index} style={{ overflowWrap: "anywhere", whiteSpace: "pre-line" }}>{line}</div>
+              <div key={index}>{multiline(line)}</div>
             ))}
           </>
         }

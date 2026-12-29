@@ -11,15 +11,17 @@ export const usePatchPickers = (library: InstalledLibrary | null) => {
   const [pickedDll, setPickedDll] = useState<string | null>(null);
   const setup = useLaunchSetup();
 
-  const forGame = (status: GameStatus | null) => {
-    const patched = status?.patched ? status : null;
-    const choice = patchChoice(library, pickedVersion ?? patched?.optiscaler_version ?? null);
-    const launch = proxyDllView(setup, pickedDll ?? patched?.dll_name ?? null);
+  const forPatch = (version?: string | null, dll?: string | null) => {
+    const choice = patchChoice(library, pickedVersion ?? version ?? null);
+    const launch = proxyDllView(setup, pickedDll ?? dll ?? null);
     const patchWith: PatchWith = { dllName: launch.selected ?? "", versionId: choice.patchWith, ready: patchReady(choice.ready, launch) };
     return { choice, launch, patchWith };
   };
 
-  return { forGame, onVersion: setPickedVersion, onDll: setPickedDll };
+  const forGame = (status: GameStatus | null) =>
+    status?.patched ? forPatch(status.optiscaler_version, status.dll_name) : forPatch();
+
+  return { forGame, forPatch, onVersion: setPickedVersion, onDll: setPickedDll };
 };
 
 export type PatchPickers = ReturnType<typeof usePatchPickers>;
