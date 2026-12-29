@@ -23,7 +23,7 @@ export const runManualPatch = callable<
   }
 >("manual_patch_directory");
 
-export const runManualUnpatch = callable<[directory: string, confirmed_reset: boolean], UnpatchResult>(
+export const runManualUnpatch = callable<[directory: string, confirmed_reset: boolean, confirmation: string], UnpatchResult>(
   "manual_unpatch_directory"
 );
 
@@ -77,7 +77,7 @@ export const patchGame = callable<
 /** current_launch_options is null when Steam didn't say what they are; launch_options in the answer is what Steam is
  *  to set, null to leave them. */
 export const unpatchGame = callable<
-  [appid: string, current_launch_options: string | null, confirmed_reset: boolean],
+  [appid: string, current_launch_options: string | null, confirmed_reset: boolean, confirmation: string],
   UnpatchResult
 >("unpatch_game");
 
@@ -410,10 +410,11 @@ export const PLUGIN_DOWNLOAD_EVENT = "plugin_download";
 /** What Unpatch will do: undo the patch record (nothing to confirm), or, for a Decky Framegen
  *  version's patch, a reset the user confirms after seeing what it changes. */
 export type UnpatchPreview =
-  | { status: "success"; mode: "record"; target_dir: string; name?: string }
+  | { status: "success"; mode: "record"; confirmation: string; target_dir: string; name?: string }
   | {
       status: "success";
       mode: "reset";
+      confirmation: string;
       target_dir: string;
       evidence: "marker" | "backups" | "leftovers";
       remove: string[];
