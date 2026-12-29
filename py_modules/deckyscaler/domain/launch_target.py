@@ -9,6 +9,50 @@ from __future__ import annotations
 
 import posixpath
 import re
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A way to launch a game. The folder holding exe owns the patch."""
+
+    source: str
+    instance: str
+    game_id: str
+    name: str
+    install: str
+    exe: str
+    prefix: str = ""
+    variant: str = ""
+    profile: str = ""
+    appid: str = ""
+
+    @property
+    def flatpak(self) -> bool:
+        return "/.var/app/" in self.instance
+
+
+@dataclass(frozen=True)
+class Discovery:
+    candidates: tuple[Candidate, ...] = ()
+    issues: tuple[str, ...] = ()
+    read_instances: tuple[str, ...] = ()
+    """Clients whose library was readable, even if it held no matching games."""
+
+
+def game_executable(install: PurePosixPath, exe: PurePosixPath) -> bool:
+    """Only a game inside its installation can be selected, including after resolving links."""
+    return (
+        install.is_absolute()
+        and install.parent != install
+        and install in exe.parents
+        and ".." not in exe.parts
+        and exe.suffix.lower() == ".exe"
+        and not exe.stem.lower().endswith(("launcher", "launcherservice", "bootstrapper"))
+        and "epic games/launcher/" not in str(exe).lower()
+    )
+
 
 # (substring identifying the game, launcher path fragment, real binary fragment)
 LAUNCHER_REMAPS = (

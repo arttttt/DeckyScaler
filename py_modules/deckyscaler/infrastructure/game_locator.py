@@ -5,13 +5,61 @@ from __future__ import annotations
 import fnmatch
 import json
 import logging
+import shlex
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
-from deckyscaler.domain import launch_target
+from deckyscaler.domain import binary_keyvalues, heroic, launch_target, steam
+from deckyscaler.domain.launch_target import Discovery
+from deckyscaler.infrastructure import heroic as heroic_library
+from deckyscaler.infrastructure import steam as steam_library
+from deckyscaler.infrastructure.launcher_files import verified_exe
+
+__all__ = ["discovery", "verified_exe", "lutris_game_dir", "unreal_binaries_dir"]
 
 log = logging.getLogger(__name__)
+
+
+def _shortcut(home: Path, entry: dict) -> Discovery:
+    exe, options = entry.get("exe"), entry.get("launchoptions", "")
+    if isinstance(exe, str) and isinstance(options, str):
+        try:
+            command = [exe.strip('"'), *shlex.split(options)]
+        except ValueError:
+            command = []
+        if launch := heroic.launch(command):
+            return heroic_library.games(home, launch)
+    return Discovery(issues=("The shortcut does not identify a supported game. Choose the game folder manually.",))
+
+
+def discovery(home: Path, *, appid: str = "", prefix: str = "") -> Discovery:
+    """Return possible installations without running shortcuts or choosing between profiles."""
+    if prefix:
+        return Discovery(issues=("Could not identify a supported game in this prefix.",))
+    if not appid:
+        return heroic_library.games(home)
+    candidates, issues, read = [], [], []
+    for root in steam_library.steam_roots(home):
+        for path in sorted(root.glob("userdata/*/config/shortcuts.vdf")):
+            try:
+                shortcuts = binary_keyvalues.parse(path.read_bytes())
+            except (OSError, ValueError, RecursionError):
+                issues.append(f"Could not read Steam shortcuts in {path.parent.parent}.")
+                continue
+            for shortcut_id, entry in steam.shortcut_entries(shortcuts):
+                if shortcut_id != appid:
+                    continue
+                result = _shortcut(home, entry)
+                candidates.extend(
+                    replace(game, profile=str(path.parent.parent), appid=appid) for game in result.candidates
+                )
+                issues.extend(result.issues)
+                read.extend(result.read_instances)
+    if len(candidates) > 1:
+        issues.append("Several launches match this shortcut. Check the Steam profile and game path.")
+    return Discovery(tuple(dict.fromkeys(candidates)), tuple(dict.fromkeys(issues)), tuple(dict.fromkeys(read)))
 
 
 def unreal_binaries_dir(root: Path) -> Path | None:
