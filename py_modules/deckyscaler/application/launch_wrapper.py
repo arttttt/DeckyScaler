@@ -11,6 +11,7 @@ from deckyscaler.application.patcher import Patcher
 from deckyscaler.domain import ini, launch_target, marker
 from deckyscaler.domain.patch_plan import INI_FILENAME
 from deckyscaler.infrastructure import game_directory, game_locator
+from deckyscaler.infrastructure.launcher_files import store_directory
 
 log = logging.getLogger(__name__)
 
@@ -27,19 +28,20 @@ class LaunchWrapper:
 
     def locate(self, command: list[str]) -> Path:
         """The directory to patch for a launch command, checked to exist and be writable."""
-        found = launch_target.game_dir_from_command(command)
-        lutris_id = launch_target.lutris_game_id(command)
-        if lutris_id:
-            lutris_dir = game_locator.lutris_game_dir(lutris_id, self.home)
-            if lutris_dir:
-                found = str(lutris_dir)
-        if not found:
-            found = self.environ.get("STEAM_COMPAT_INSTALL_PATH") or None
-        directory = Path(found) if found else None
-        if directory and (directory / "Engine").is_dir():
-            directory = game_locator.unreal_binaries_dir(directory) or directory
+        if launch_target.launcher_command(command):
+            directory = game_locator.lutris_game_dir(command, self.home)
+        else:
+            found = launch_target.game_dir_from_command(command) or self.environ.get("STEAM_COMPAT_INSTALL_PATH")
+            directory = Path(found) if found else None
+            if directory and (directory / "Engine").is_dir():
+                directory = game_locator.unreal_binaries_dir(directory) or directory
         if directory is None or not directory.is_dir():
             raise WrapperError("Could not resolve game directory!")
+        try:
+            if store_directory(directory.resolve(strict=True)):
+                raise WrapperError("Choose the game folder instead of the Epic Games Launcher folder.")
+        except (OSError, RuntimeError) as exc:
+            raise WrapperError("Could not check the game folder.") from exc
         if not os.access(directory, os.W_OK):
             raise WrapperError("No write permission to the game folder!")
         log.info(f"Target directory: {directory}")

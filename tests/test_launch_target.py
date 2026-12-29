@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from conftest import NIGHTLY, REPO_ROOT, STABLE, game_file, make_game_dir, put_tools_on_path, write
+from conftest import NIGHTLY, REPO_ROOT, STABLE, game_file, make_game_dir, write
 from deckyscaler.application.launch_wrapper import LaunchWrapper, WrapperError
-from deckyscaler.domain import launch_target
-from deckyscaler.infrastructure import game_locator
+from deckyscaler.domain import launch_target, lutris
+from deckyscaler.infrastructure import game_locator, lutris_config
+from test_binary_keyvalues import encode
 
 # ── unit: rules ──────────────────────────────────────────────────────────────
 
@@ -54,12 +56,47 @@ def test_known_launchers_are_remapped_to_the_game_binary(exe, expected_dir):
     assert launch_target.game_dir_from_command([exe]) == expected_dir  # the wrapper run on the .exe alone
 
 
-def test_lutris_id_and_exe_are_read_from_the_command_and_config():
-    assert launch_target.lutris_game_id(["env", "lutris:rungameid/42"]) == "42"
-    assert launch_target.lutris_game_id(["/g/Game.exe"]) is None
-    config = "game:\n  exe: /games/Hades/x64/Hades.exe\n  prefix: /pfx\n"
-    assert launch_target.lutris_exe(config) == "/games/Hades/x64/Hades.exe"
-    assert launch_target.lutris_exe("game:\n  prefix: /pfx\n") is None
+def test_lutris_game_and_variant_must_match_exactly():
+    command = ["/usr/bin/lutris", "lutris:rungameid/42/High%20quality"]
+    assert lutris.launch(command) == lutris.Launch(False, "42", "High quality")
+    assert lutris.launch(["env", command[1]]) is None
+    assert lutris.launch([*command, "extra"]) is None
+    alternate = {"name": "High quality", "exe": "Alt.exe"}
+    main = {"exe": "Game.exe", "preferred_launch_config_name": "High quality"}
+    assert lutris.variants(main, [alternate], "") == {"": main}
+    assert lutris.variants({}, [alternate], "High quality") == {"High quality": alternate}
+    for options in ([], [alternate, alternate]):
+        with pytest.raises(ValueError):
+            lutris.variants({}, options, "High quality")
+
+
+def test_discovery_deduplicates_only_identical_routes():
+    first = launch_target.Discovery(issues=("missing",), read_instances=("a",))
+    second = launch_target.Discovery(issues=("missing",), read_instances=("b",))
+    assert launch_target.Discovery.combine(first, first, second) == launch_target.Discovery(
+        issues=("missing",), read_instances=("a", "b")
+    )
+
+
+@pytest.mark.parametrize("command", [
+    ["lutris", "lutris:rungameid/8"], ["lutris", "lutris:rungameid/7/missing"],
+    ["lutris", "lutris:rungameid/7/custom"], ["lutris", "lutris:rungameid/7/store"],
+    ["sh", "-c", "lutris lutris:rungameid/7"], ["heroic", "heroic://launch/Quail"],
+    ["proton", "run", "/Games/EpicGamesLauncher.EXE"], ["wine", "com.epicgames.launcher://apps/X"],
+])
+def test_unknown_launchers_and_store_commands_never_use_steam_fallback(command, fake_lutris, home):
+    assert launch_target.launcher_command(command)
+    with pytest.raises(WrapperError):
+        LaunchWrapper(home, {"STEAM_COMPAT_INSTALL_PATH": str(fake_lutris)}).locate(command)
+
+
+@pytest.mark.parametrize("invalid", [
+    "  exe: Game.exe\n  exe: Other.exe", "  exe: *alias", "  exe: !!tag Game.exe",
+    "  exe: |\n    Game.exe", "  exe: Game.exe\ngame:\n  exe: Other.exe",
+])
+def test_unsupported_lutris_yaml_never_selects_the_first_exe(invalid):
+    with pytest.raises(ValueError):
+        lutris_config.parse("game:\n" + invalid)
 
 
 # ── integration: lookups on disk ─────────────────────────────────────────────
@@ -80,30 +117,69 @@ def test_unreal_binaries_dir_is_none_without_a_project_binary(tmp_path):
     assert game_locator.unreal_binaries_dir(root) is None
 
 
+def lutris_library(data, config, game):
+    data.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(data / "pga.db")
+    with db:
+        db.execute("CREATE TABLE games (id INTEGER, name, directory, configpath, runner, installed)")
+        db.execute("INSERT INTO games VALUES (7, 'Hades', ?, 'hades-2', 'wine', 1)", (str(game),))
+        db.execute("INSERT INTO games VALUES (8, 'Native', ?, 'hades-2', 'linux', 1)", (str(game),))
+    db.close()
+    make_game_dir(game / "x64")
+    write(game / "alt/Alt Game.exe", b"")
+    write(game / "store/EpicGamesLauncher.exe", b"")
+    write(config / "games/hades-1.yml", b"game:\n  exe: alt/Alt Game.exe\n")
+    write(config / "games/hades-2.yml", b"""game:
+  exe: x64/Game.exe
+  prefix: ~/pfx
+  launch_configs:
+  - name: High quality
+    exe: 'alt/Alt Game.exe'
+  - name: store
+    exe: store/EpicGamesLauncher.exe
+  - name: custom
+    command: sh
+    exe: x64/Game.exe
+wine:
+  version: system
+""")
+
+
 @pytest.fixture
-def fake_lutris(tmp_path, monkeypatch, home):
-    """A `lutris` on PATH listing one game, and that game's YAML config."""
-    lutris = f'#!{sys.executable}\nimport json; print(json.dumps([{{"id": 7, "slug": "hades"}}]))\n'
-    put_tools_on_path(monkeypatch, tmp_path / "lutris-bin", {"lutris": lutris})
-    game = make_game_dir(tmp_path / "lutris-games" / "Hades" / "x64")
-    write(home / ".config" / "lutris" / "games" / "Hades-1700000000.yml", f"game:\n  exe: {game}/Game.exe\n".encode())
-    return game
+def fake_lutris(home):
+    game = home / "Hades"
+    lutris_library(home / ".local/share/lutris", home / ".config/lutris", game)
+    return game / "x64"
 
 
-def test_lutris_game_dir_resolves_through_lutris_and_the_config(fake_lutris, home):
-    assert game_locator.lutris_game_dir("7", home) == fake_lutris
-    assert game_locator.lutris_game_dir("8", home) is None
+def test_flatpak_shortcut_selects_its_own_lutris_database_and_launch_variant(fake_lutris, home):
+    root = home / ".var/app/net.lutris.Lutris/data/lutris"
+    lutris_library(root, root, home / "Flatpak")
+    options = "LC_ALL=C.UTF-8 %command% run net.lutris.Lutris 'lutris:rungameid/7/High%20quality'"
+    entry = {"appid": 42, "Exe": '"/usr/bin/flatpak"', "LaunchOptions": options}
+    write(home / ".local/share/Steam/userdata/1/config/shortcuts.vdf", encode({"shortcuts": {"0": entry}}))
+    found, = game_locator.discovery(home, appid="42").candidates
+    assert found.flatpak and found.variant == "High quality"
+    assert found.exe == str((home / "Flatpak/alt/Alt Game.exe").resolve())
+    assert len(game_locator.discovery(home).candidates) == 4
+    (root / "games/hades-2.yml").unlink()
+    assert not game_locator.discovery(home, appid="42").candidates
+    (root / "pga.db").write_bytes(b"broken")
+    assert game_locator.discovery(home, appid="42").issues
 
 
 # ── integration: the wrapper service ─────────────────────────────────────────
 
 
-def test_locate_prefers_lutris_then_falls_back_to_steams_install_path(fake_lutris, home, tmp_path):
+def test_locate_uses_only_the_exact_lutris_game_or_the_normal_steam_install(fake_lutris, home, tmp_path):
     steam_dir = make_game_dir(tmp_path / "steam" / "Game")
     wrapper = LaunchWrapper(home, {"STEAM_COMPAT_INSTALL_PATH": str(steam_dir)})
 
-    assert wrapper.locate(["env", "lutris:rungameid/7"]) == fake_lutris
+    assert wrapper.locate(["lutris", "lutris:rungameid/7"]) == fake_lutris.resolve()
     assert wrapper.locate(["/proton/proton", "run"]) == steam_dir
+    write(steam_dir / "EpicGamesLauncher.exe", b"")
+    with pytest.raises(WrapperError):
+        wrapper.locate(["/proton/proton", "run"])
 
 
 def test_locate_follows_unreal_layouts_and_rejects_missing_directories(home, tmp_path):

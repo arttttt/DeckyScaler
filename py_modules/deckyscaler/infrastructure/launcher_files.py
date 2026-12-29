@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from deckyscaler.domain.launch_target import game_executable
+from deckyscaler.domain.launch_target import EPIC_CLIENT, game_executable, store_path
 
 
 def read_object(path: Path) -> dict:
@@ -15,6 +15,10 @@ def read_object(path: Path) -> dict:
     if not isinstance(data, dict):
         raise ValueError("Expected a JSON object")
     return data
+
+
+def store_directory(directory: Path) -> bool:
+    return store_path(str(directory)) or any(child.name.lower() == EPIC_CLIENT for child in directory.iterdir())
 
 
 def verified_exe(install: str, exe: str) -> Path | None:
@@ -26,7 +30,8 @@ def verified_exe(install: str, exe: str) -> Path | None:
         if not game_executable(root, path):
             return None
         real = path.resolve(strict=True)
-        if game_executable(root.resolve(strict=True), real) and real.is_file() and os.access(real, os.R_OK):
+        if (game_executable(root.resolve(strict=True), real) and real.is_file() and os.access(real, os.R_OK)
+                and not store_directory(real.parent)):
             return real
     except (OSError, RuntimeError, ValueError):
         pass
