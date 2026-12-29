@@ -6,12 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from conftest import write
+from conftest import NIGHTLY, STABLE, write
 from deckyscaler.application.launch_wrapper import LaunchWrapper, WrapperError
+from deckyscaler.application.launcher_games import LauncherGames
+from deckyscaler.application.patcher import Patcher
 from deckyscaler.domain import epic, lutris
 from deckyscaler.infrastructure.game_locator import discovery
 from test_binary_keyvalues import encode
 from test_launch_target import lutris_database
+from test_launcher_games import confirmed, heroic
 
 MANIFESTS = "drive_c/ProgramData/Epic/EpicGamesLauncher/Data/Manifests"
 URL = "com.epicgames.launcher://apps/ns%3Aitem%3AQuail?action=launch&silent=true"
@@ -169,3 +172,34 @@ def test_lutris_epic_rejects_conflicting_service_id_or_prefix(home):
     config.write_text(config.read_text().replace("Quail", "Other").replace(str(prefix), str(home / "p2")))
     epic_game(home / "p2", home / "other", "Other")
     assert not discovery(home, appid="42").candidates
+
+
+def test_three_launchers_share_a_patch_and_recheck_the_lutris_target(home, plugin_home):
+    prefix = home / ".wine"
+    data = lutris_games(home, prefix)
+    exe = epic_game(prefix, home / "disk")
+    other = epic_game(prefix, home / "disk", "Other")
+    heroic(home, exe.parent, "Quail")
+    games = LauncherGames(Patcher(home))
+    choices = {c["source"]: c for c in games.list_games()["games"]
+               if c["exe"] == str(exe) and c["variant"] in ("", "1")}
+    assert set(choices) == {"epic", "heroic", "lutris_epic"}
+    confirmed(games, {"action": "patch", "id": choices["heroic"]["id"], "dllName": "dxgi.dll", "versionId": NIGHTLY})
+    confirmed(games, {"action": "bind", "id": choices["epic"]["id"]})
+    bind = {"action": "bind", "id": choices["lutris_epic"]["id"]}
+    assert not games.preview({**bind, "versionId": STABLE})["ok"]
+    token = games.preview(bind)["token"]
+    config = data / "games/1.yml"
+    original = config.read_text()
+    config.write_text(original.replace("Quail", "Other"))
+    assert not games.confirm(bind, token)["ok"]
+    config.write_text(original)
+    confirmed(games, bind)
+    patch, = games.list_games()["patches"]
+    assert len(patch["routes"]) == 3
+    directory = str(exe.parent)
+    assert len(games.preview({"action": "unpatch", "directory": directory})["routes"]) == 3
+    confirmed(games, {**bind, "action": "unbind", "directory": directory})
+    assert (exe.parent / "dxgi.dll").is_symlink()
+    confirmed(games, {"action": "unpatch", "directory": directory})
+    assert list(other.parent.iterdir()) == [other]
