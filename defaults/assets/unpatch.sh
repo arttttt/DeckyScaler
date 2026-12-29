@@ -7,7 +7,8 @@
 
 # Launch arguments can include a store sign-in code.
 set +x
-exec > >(tee -i /tmp/deckyscaler-unpatch.log) 2>&1
+# Replace the logging subshell so the running-game check won't see a second copy of the launch command.
+exec > >(exec tee -i /tmp/deckyscaler-unpatch.log) 2>&1
 
 error_exit() {
   echo " $1"
