@@ -252,6 +252,29 @@ def test_a_conflicting_marker_blocks_removal_of_both_versions(plugin, plugin_hom
         registry.check(game_dir)
 
 
+@pytest.mark.parametrize("removing", [False, True])
+def test_finishing_a_stopped_operation_rechecks_for_live_links(plugin, plugin_home, game_dir, monkeypatch, removing):
+    registry = PatchRegistry(plugin_home / "patched.json")
+    if removing:
+        run(plugin.manual_patch_directory(str(game_dir), "dxgi.dll", STABLE))
+
+        def interrupted(*args):
+            raise OSError("interrupted")
+
+        monkeypatch.setattr(PatchRegistry, "remove", interrupted)
+        assert run(plugin.manual_unpatch_directory(str(game_dir)))["status"] == "error"
+    else:
+        registry.begin(game_dir, {}, STABLE, "planned")
+    assert registry.rows()[0]["can_finish"]
+    link = game_dir / "dxgi.dll"
+    link.symlink_to(plugin_home / "library" / "versions" / STABLE / "files" / "OptiScaler.dll")
+    assert registry.recover(game_dir, finish=True)["status"] == "error"
+    assert run(plugin.library_remove(STABLE))["status"] == "error"
+    link.unlink()
+    assert registry.recover(game_dir, finish=True)["status"] == "success"
+    assert registry.rows() == []
+
+
 def test_recovering_links_after_losing_both_records_changes_no_game_files(plugin, plugin_home, game_dir):
     run(plugin.manual_patch_directory(str(game_dir), "dxgi.dll", STABLE))
     (game_dir / "DECKYSCALER_PATCH").unlink()

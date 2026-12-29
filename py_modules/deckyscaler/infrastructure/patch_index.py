@@ -31,6 +31,7 @@ def _indexed(value: object) -> Indexed:
             str(value.get("dll") or ""), str(value.get("patched_at") or ""), str(value.get("appid") or ""),
             value.get("launcher") if isinstance(value.get("launcher"), dict) else None,
             str(value.get("pending") or ""),
+            value.get("removing") is True,
         )
     return Indexed(str(value))  # before drives were kept: the name alone
 

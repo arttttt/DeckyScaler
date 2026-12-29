@@ -20,10 +20,11 @@ class Indexed:
     appid: str = ""
     launcher: dict | None = None
     pending: str = ""
+    removing: bool = False
 
     def starting(self, version: str, pending: str = "") -> Indexed:
         """A failure before the new marker lands can leave either version's files in use."""
-        return replace(self, versions=tuple(dict.fromkeys((*self.versions, version))), pending=pending)
+        return replace(self, versions=tuple(dict.fromkeys((*self.versions, version))), pending=pending, removing=False)
 
     def recorded(self, details: dict, *, finished: bool = False) -> Indexed:
         """Only publication of a completed patch can release a previous version.
@@ -39,6 +40,7 @@ class Indexed:
             patched_at=patched_at, appid=str(details.get("appid") or ""),
             launcher=details.get("launcher") if isinstance(details.get("launcher"), dict) else None,
             pending="" if finished or patched_at == self.pending else self.pending,
+            removing=self.removing and not finished,
         )
 
     def with_links(self, links: dict[str, str], versions: PurePosixPath) -> Indexed:
@@ -83,6 +85,13 @@ class Observation:
     @property
     def forgettable(self) -> bool:
         return self.reason in ("offline", "different_drive", "missing")
+
+    @property
+    def interrupted(self) -> bool:
+        """Only two write boundaries legitimately leave no marker in a reachable directory."""
+        return self.reason == "missing_marker" and (
+            self.entry.removing or (bool(self.entry.pending) and not self.entry.patched_at)
+        )
 
     def accessible(self, inspecting: bool) -> bool:
         # A manual repair must not take over a launcher patch whose marker was lost.

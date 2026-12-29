@@ -41,13 +41,13 @@ def _observe(directory: str, entry: Indexed) -> Observation:
     return Observation(str(real), seen, details=details)
 
 
-def _row(item: Observation) -> dict:
+def _row(item: Observation, can_finish: bool) -> dict:
     entry = item.entry
     return {
         "directory": item.directory, "name": entry.name, "reason": item.reason, "drive": entry.drive,
         "forgettable": item.forgettable, "launcher": entry.launcher, "versions": list(item.versions),
         "version": entry.versions[-1] if entry.versions else "", "dll": entry.dll,
-        "patched_at": entry.patched_at, "inode": entry.inode,
+        "patched_at": entry.patched_at, "inode": entry.inode, "can_finish": can_finish,
     }
 
 
@@ -70,10 +70,10 @@ class PatchRegistry:
         return list(seen.values())
 
     def rows(self) -> list[dict]:
-        return [_row(item) for item in self._observations()]
+        return [_row(item, self._can_finish(item)) for item in self._observations()]
 
     def unavailable(self) -> list[dict]:
-        rows = [_row(item) for item in self._observations() if item.details is None]
+        rows = [_row(item, self._can_finish(item)) for item in self._observations() if item.details is None]
         return sorted(rows, key=lambda row: row["name"].lower())
 
     def indexed(self) -> tuple[list[tuple[Path, str, dict]], list[tuple[Path, str]]]:
@@ -116,6 +116,14 @@ class PatchRegistry:
             named = replace(entry, name=marker.shown_name(details, Path(key)), drive=drive, inode=inode)
             entries[key] = named.recorded(details, finished=finished)
 
+    def begin_unpatch(self, directory: Path) -> None:
+        key = str(directory.resolve(strict=True))
+        with self.index.edit() as entries:
+            item = _observe(key, entries.get(key, Indexed(key)))
+            if item.reason is not None:
+                raise OSError(f"Cannot verify the patch in {key}.")
+            entries[key] = replace(item.entry, removing=True)
+
     def remove(self, directory: Path) -> None:
         """Only for a successful unpatch. Unreachable records require explicit forgetting instead."""
         key = str(directory.resolve(strict=True))
@@ -140,8 +148,9 @@ class PatchRegistry:
     def orphan_links(self, directory: Path) -> dict[str, str]:
         """Inspect only a selected directory and known OptiScaler folders without following linked folders."""
         self.check(directory, inspecting=True)
-        if read_marker(directory) is not None:
-            return {}
+        return self._links(directory) if read_marker(directory) is None else {}
+
+    def _links(self, directory: Path) -> dict[str, str]:
         folders = game_directory.directories_under(directory, version_placement.family_dirs())
         contents = game_directory.contents(directory, ("", *sorted(folders)))
         names = patch_record.made_by_the_plugin(contents, str(self.index.path.parent.absolute()))
@@ -157,12 +166,24 @@ class PatchRegistry:
         key = str(directory.resolve(strict=True))
         return self._can_relink(entries, _observe(key, entries.get(key, Indexed(key))), previous)
 
-    def recover(self, directory: Path, previous: Path | None = None) -> dict:
+    def _can_finish(self, item: Observation) -> bool:
+        try:
+            directory = Path(item.directory)
+            return item.interrupted and not self._links(directory) and read_marker(directory) is None
+        except OSError:
+            return False
+
+    def recover(self, directory: Path, previous: Path | None = None, *, finish: bool = False) -> dict:
         """Re-index a confirmed patch. A copy never releases the original's dependency."""
         try:
             key = str(directory.resolve(strict=True))
             with self.index.edit() as entries:
                 item = _observe(key, entries.get(key, Indexed(key)))
+                if finish:
+                    if previous is not None or not self._can_finish(item):
+                        raise OSError("The patch has changed. Check its files again.")
+                    del entries[key]
+                    return {"status": "success", "message": "Cleared the interrupted operation. No game files changed."}
                 if item.reason == "missing_marker" and previous is None and (links := self.orphan_links(directory)):
                     _, drive, _, inode = drives.fingerprint(directory)
                     versions = LibraryStore(self.index.path.parent / "library").items_dir

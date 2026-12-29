@@ -62,6 +62,15 @@ def test_a_launcher_patch_cannot_be_taken_over_by_a_manual_repair():
     assert not replace(missing, reason="unreadable").accessible(inspecting=True)
 
 
+def test_missing_marker_alone_never_proves_an_interruption():
+    entry = Indexed("Game", pending="planned")
+    assert Observation("/a", entry, "missing_marker").interrupted
+    assert not Observation("/a", entry, "unreadable").interrupted
+    previous = replace(entry, patched_at="old")
+    assert not Observation("/a", previous, "missing_marker").interrupted
+    assert Observation("/a", replace(previous, removing=True), "missing_marker").interrupted
+
+
 def test_dependencies_inferred_from_orphan_links_never_escape_the_version_directory():
     known = Indexed("Game", versions=("old",))
     links = {"a": "/versions/new/files/a", "b": "/versions/../files/b", "c": "/other/v/files/c"}
