@@ -390,8 +390,6 @@ class Patcher:
         except Exception as exc:
             log.error(f"Unpatch failed: {exc}")
             return _error(f"Unpatch failed: {exc}")
-        # What a marker write cut short staged goes with the marker.
-        files.staged(directory / bundle.MARKER_FILENAME).unlink(missing_ok=True)
         self._forget(directory)
         lost = [] if keep else list(lost)  # a repatch puts its own back over them
         message = f"OptiScaler files removed from {directory}" + ("." + _lost_said(lost) if lost else "")

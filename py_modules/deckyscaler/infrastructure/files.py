@@ -7,6 +7,7 @@ import filecmp
 import hashlib
 import json
 import shutil
+import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -55,17 +56,24 @@ def write_json(path: Path, payload: dict) -> None:
         json.dump(payload, f, indent=2)
 
 
-def staged(path: Path) -> Path:
-    """Where replace_json writes a file before moving it over the old one; a stop in between leaves it there."""
-    return path.with_name(path.name + ".new")
+@contextmanager
+def _replacement(path: Path) -> Iterator[Path]:
+    """Stage beside the original without following a pre-existing file or link."""
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", delete=False) as f:
+        temporary = Path(f.name)
+    try:
+        yield temporary
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def replace_json(path: Path, payload: dict) -> None:
     """Write a JSON file the plugin keeps (settings, indexes, a game's patch marker) in one step: written beside it,
     then moved over it, so an interrupted write leaves the old content rather than half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_json(staged(path), payload)
-    staged(path).replace(path)
+    with _replacement(path) as temporary:
+        write_json(temporary, payload)
 
 
 @contextmanager
@@ -100,11 +108,14 @@ def rewrite_text(path: Path, transform: Callable[[str], str]) -> bool:
     Returns whether the file changed.
     """
     # newline="": the text keeps its own line endings both ways (OptiScaler.ini ships with CRLF).
-    with open(path, encoding="utf-8", errors="replace", newline="") as f:
+    if path.is_symlink():
+        raise OSError(f"Cannot edit a linked file: {path}")
+    with open(path, encoding="utf-8", newline="") as f:
         content = f.read()
     updated = transform(content)
     if updated == content:
         return False
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(updated)
+    with _replacement(path) as temporary:
+        temporary.write_text(updated, encoding="utf-8", newline="")
+        shutil.copymode(path, temporary)
     return True

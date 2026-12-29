@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import stat
 from pathlib import Path, PurePosixPath
 
 from deckyscaler.domain import patch_record
@@ -23,6 +24,8 @@ def bundle_hashes(source: Path, operations: tuple[plan.Operation, ...]) -> dict[
                 hashes[origin] = files.sha256(source / origin)
             case plan.Link(origin, _):
                 # An absolute origin wins the join: it is its own target.
+                if not (source / origin).is_file():
+                    raise FileNotFoundError(source / origin)
                 hashes[origin] = _link_identity(str((source / origin).absolute()))
     return hashes
 
@@ -39,18 +42,39 @@ def _recorded_paths(patch: patch_record.PatchRecord) -> list[str]:
     return list(dict.fromkeys(named))
 
 
+def checked_path(directory: Path, name: str) -> Path:
+    """Check every parent before inspecting or writing a path inside the game."""
+    relative = PurePosixPath(name)
+    if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+        raise OSError(f"Invalid game path: {name}")
+    parent = directory
+    for part in relative.parts[:-1]:
+        parent /= part
+        try:
+            if not stat.S_ISDIR(parent.lstat().st_mode):
+                raise OSError(f"Expected a local directory at {parent}. Check the path before continuing.")
+        except FileNotFoundError:
+            break
+    return directory / name
+
+
+def identity(directory: Path, name: str) -> str | None:
+    full = checked_path(directory, name)
+    try:
+        mode = full.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(mode):
+        return _link_identity(os.readlink(full))
+    if not stat.S_ISREG(mode):
+        raise OSError(f"Expected a file at {full}.")
+    return files.sha256(full)
+
+
 def current_state(directory: Path, patch: patch_record.PatchRecord) -> dict[str, str | None]:
     """The identity now of every file a recorded patch placed, backed up or set aside that is still there: a symlink's
     target (even a dangling one), a file's sha256."""
-    paths = _recorded_paths(patch)
-    state: dict[str, str | None] = {}
-    for path in paths:
-        full = directory / path
-        if full.is_symlink():
-            state[path] = _link_identity(os.readlink(full))
-        elif full.is_file():
-            state[path] = files.sha256(full)
-    return state
+    return {path: value for path in _recorded_paths(patch) if (value := identity(directory, path)) is not None}
 
 
 def contents(directory: Path, dirs: tuple[str, ...]) -> dict[str, str | None]:
@@ -110,7 +134,7 @@ def listing(directory: Path) -> tuple[frozenset[str], frozenset[str]]:
     """The names in a game directory and in its plugins/ subdirectory (empty when there is none)."""
     entries = frozenset(entry.name for entry in directory.iterdir())
     plugins = directory / plan.PLUGINS_DIR
-    plugin_entries = frozenset(entry.name for entry in plugins.iterdir()) if plugins.is_dir() else frozenset()
+    plugin_entries = frozenset(entry.name for entry in plugins.iterdir()) if not plugins.is_symlink() and plugins.is_dir() else frozenset()
     return entries, plugin_entries
 
 
@@ -119,33 +143,44 @@ def execute(operations: tuple, directory: Path, copy_root: Path) -> None:
     for operation in operations:
         match operation:
             case plan.Move(source, destination):
-                shutil.move(directory / source, directory / destination)
+                origin = checked_path(directory, source)
+                target = checked_path(directory, destination)
+                if os.path.lexists(target) and not (
+                    destination == source + plan.BACKUP_SUFFIX and not origin.is_symlink()
+                    and not target.is_symlink() and files.files_match(origin, target)
+                ):
+                    raise FileExistsError(f"Cannot move {origin} over {target}. Both files were kept.")
+                origin.rename(target)
                 log.info(f"Moved {source} → {destination} in {directory}")
             case plan.DeleteFile(name):
-                (directory / name).unlink()
+                checked_path(directory, name).unlink()
                 log.info(f"Removed {name} from {directory}")
             case plan.RemoveTree(name):
-                shutil.rmtree(directory / name, ignore_errors=True)
+                shutil.rmtree(checked_path(directory, name))
                 log.info(f"Removed directory {name} from {directory}")
             case plan.RemoveFileOrTree(name):
-                path = directory / name
+                path = checked_path(directory, name)
                 if path.is_dir() and not path.is_symlink():
                     shutil.rmtree(path, ignore_errors=True)
                 else:
                     path.unlink()
                 log.info(f"Removed legacy {name} from {directory}")
             case plan.Copy(origin, destination):
-                (directory / destination).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(copy_root / origin, directory / destination)
+                target = checked_path(directory, destination)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with (copy_root / origin).open("rb") as src, target.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+                shutil.copystat(copy_root / origin, target)
                 log.info(f"Copied {origin} → {destination} in {directory}")
             case plan.Link(origin, destination):
                 # As in bundle_hashes, an absolute origin points the link outside the library.
-                (directory / destination).parent.mkdir(parents=True, exist_ok=True)
-                os.symlink((copy_root / origin).absolute(), directory / destination)
+                target = checked_path(directory, destination)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.symlink((copy_root / origin).absolute(), target)
                 log.info(f"Linked {destination} → {copy_root / origin} in {directory}")
             case patch_record.RemoveDirIfEmpty(name):
-                path = directory / name
-                if path.is_dir() and not any(path.iterdir()):
+                path = checked_path(directory, name)
+                if not path.is_symlink() and path.is_dir() and not any(path.iterdir()):
                     path.rmdir()
                     log.info(f"Removed empty directory {name} from {directory}")
 

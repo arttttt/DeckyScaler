@@ -1,5 +1,7 @@
 """Integration: executing plans on disk."""
 
+import pytest
+
 from conftest import write
 from deckyscaler.domain import patch_plan as plan
 from deckyscaler.domain import patch_record
@@ -57,3 +59,30 @@ def test_a_failing_ini_edit_is_logged_and_leaves_the_file_as_it_was(tmp_path, ca
     assert game_directory.edit_ini(ini_file, broken, "break") is False
     assert ini_file.read_bytes() == b"X=1\n"
     assert "bad edit" in caplog.text
+
+
+def test_an_interrupted_ini_rewrite_keeps_the_last_copy(tmp_path, monkeypatch):
+    ini = write(tmp_path / "OptiScaler.ini", b"key=old\r\n")
+
+    def full_disk(path, *args, **kwargs):
+        path.write_bytes(b"partial")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(type(ini), "write_text", full_disk)
+    assert not game_directory.edit_ini(ini, lambda _: "key=new", "edit")
+    assert ini.read_bytes() == b"key=old\r\n"
+    assert list(tmp_path.iterdir()) == [ini]
+
+
+def test_file_operations_never_follow_replacement_links_or_overwrite_a_restore_target(tmp_path):
+    game = tmp_path / "game"
+    original = write(game / "x.b", b"original")
+    update = write(game / "x", b"update")
+    other = write(tmp_path / "other" / "x", b"other")
+    (game / "sub").symlink_to(other.parent)
+    (game / "OptiScaler.ini").symlink_to(other)
+    assert not game_directory.edit_ini(game / "OptiScaler.ini", lambda _: "new", "edit")
+    for action in (plan.Move("x.b", "x"), plan.DeleteFile("sub/x"), plan.Copy("x", "OptiScaler.ini")):
+        with pytest.raises(OSError):
+            game_directory.execute((action,), game, game)
+    assert (original.read_bytes(), update.read_bytes(), other.read_bytes()) == (b"original", b"update", b"other")
